@@ -1,4 +1,5 @@
 import {
+  arrayRemove,
   arrayUnion,
   collection,
   deleteDoc,
@@ -322,6 +323,34 @@ export async function softDeleteEvent(
     deletedBy: deleted ? stamp : null,
     updatedBy: stamp,
     updatedAt: serverTimestamp(),
+  });
+}
+
+export async function removeMemberFromEvent(
+  eventId: string,
+  targetUid: string,
+  subPageIds: string[]
+) {
+  await updateDoc(doc(db, 'events', eventId), {
+    memberUids: arrayRemove(targetUid),
+    subPageOnlyMemberUids: arrayRemove(targetUid),
+  });
+  await Promise.all(
+    subPageIds.map((spId) =>
+      updateDoc(doc(db, 'events', eventId, 'subpages', spId), {
+        memberUids: arrayRemove(targetUid),
+      }).catch(() => {})
+    )
+  );
+}
+
+export async function removeMemberFromSubPage(
+  eventId: string,
+  subPageId: string,
+  targetUid: string
+) {
+  await updateDoc(doc(db, 'events', eventId, 'subpages', subPageId), {
+    memberUids: arrayRemove(targetUid),
   });
 }
 

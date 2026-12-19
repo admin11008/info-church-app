@@ -24,6 +24,7 @@ import {
   Trash2,
   UserCheck,
   UserPlus,
+  Users,
   UserX,
   X,
 } from 'lucide-react';
@@ -45,6 +46,8 @@ import {
   addParticipant,
   createSubPage,
   deleteSubPagePermanently,
+  removeMemberFromEvent,
+  removeMemberFromSubPage,
   setInchargeRemoved,
   setParticipantConfirmStatus,
   setParticipantRemoved,
@@ -72,6 +75,7 @@ import { AgeGroupModal } from './AgeGroupModal';
 import { CellDrawerModal } from './CellDrawerModal';
 import { EventFormModal } from './EventFormModal';
 import { InchargeModal } from './InchargeModal';
+import { MembersModal } from './MembersModal';
 import { SubPageFormModal } from './SubPageFormModal';
 
 export interface SubPageData {
@@ -177,6 +181,7 @@ export function EventWorkspace({
   const [showEditEventModal, setShowEditEventModal] = useState(false);
   const [showInchargeModal, setShowInchargeModal] = useState(false);
   const [showSubPageModal, setShowSubPageModal] = useState(false);
+  const [showMembersModal, setShowMembersModal] = useState(false);
   const [editingSubPage, setEditingSubPage] = useState<SubPage | null>(null);
   const [editingIncharge, setEditingIncharge] = useState<Incharge | null>(null);
   const [activeCell, setActiveCell] = useState<{ inchargeId: string; ageGroupId: string } | null>(
@@ -1048,6 +1053,24 @@ export function EventWorkspace({
               <QrCode className="w-3.5 h-3.5" />
               {activeSubPage ? 'Sub QR' : 'Share / QR'}
             </button>
+            {isPageCreator && (
+              <button
+                onClick={() => setShowMembersModal(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-blue-50 text-slate-800 px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
+                title="Manage & remove joined members"
+              >
+                <Users className="w-3.5 h-3.5 text-blue-700" />
+                <span className="hidden sm:inline">Members</span> (
+                {
+                  new Set([
+                    ...(event.memberUids || []),
+                    ...(event.subPageOnlyMemberUids || []),
+                    ...subPages.filter((s) => !s.isDeleted).flatMap((s) => s.memberUids || []),
+                  ]).size
+                }
+                )
+              </button>
+            )}
             {((isMainView && isPageCreator) || (!isMainView && canManageActiveSubPage)) && (
               <button
                 onClick={() => setShowAgeGroupsModal(true)}
@@ -2404,6 +2427,37 @@ export function EventWorkspace({
         }}
         onClose={() => setShowEditEventModal(false)}
       />
+
+      {isPageCreator && (
+        <MembersModal
+          open={showMembersModal}
+          event={event}
+          subPages={subPages}
+          mainIncharges={incharges}
+          subPageDataMap={subPageDataMap}
+          onRemoveFromEvent={async (uid, spIds) => {
+            try {
+              await removeMemberFromEvent(event.id, uid, spIds);
+              onToast('Member removed from event');
+            } catch (err) {
+              console.error('Remove member error:', err);
+              const code = (err as { code?: string })?.code;
+              onToast(code ? `Could not remove member (${code})` : 'Could not remove member', 'error');
+            }
+          }}
+          onRemoveFromSubPage={async (spId, uid) => {
+            try {
+              await removeMemberFromSubPage(event.id, spId, uid);
+              onToast('Member removed from sub page');
+            } catch (err) {
+              console.error('Remove sub member error:', err);
+              const code = (err as { code?: string })?.code;
+              onToast(code ? `Could not remove member (${code})` : 'Could not remove member', 'error');
+            }
+          }}
+          onClose={() => setShowMembersModal(false)}
+        />
+      )}
 
       <SubPageFormModal
         key={`${showSubPageModal}-${editingSubPage?.id || 'new'}`}
