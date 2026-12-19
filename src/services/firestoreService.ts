@@ -18,9 +18,12 @@ import type {
   AgeGroup,
   AppUser,
   ChurchEvent,
+  ConfirmStatus,
   EventCategory,
+  EventPhase,
   Incharge,
   Participant,
+  ReportStatus,
   SubPage,
   UserStamp,
 } from '../types';
@@ -185,7 +188,15 @@ export async function updateEventMetadata(
   payload: Partial<
     Pick<
       ChurchEvent,
-      'title' | 'category' | 'date' | 'location' | 'locationUrl' | 'description' | 'isArchived'
+      | 'title'
+      | 'category'
+      | 'date'
+      | 'location'
+      | 'locationUrl'
+      | 'description'
+      | 'isArchived'
+      | 'eventPhase'
+      | 'confirmationAt'
     >
   >,
   displayNameOverride?: string
@@ -473,6 +484,58 @@ export async function updateParticipant(
   };
   if (ageGroupId) payload.ageGroupId = ageGroupId;
   await updateDoc(doc(getParticipantsCol(eventId, subPageId), participantId), payload);
+}
+
+export async function updateEventPhase(
+  eventId: string,
+  user: User,
+  eventPhase: EventPhase,
+  confirmationAt?: string | null,
+  displayNameOverride?: string
+) {
+  const payload: Record<string, unknown> = {
+    eventPhase,
+    updatedBy: buildUserStamp(user, displayNameOverride),
+    updatedAt: serverTimestamp(),
+  };
+  if (confirmationAt !== undefined) {
+    payload.confirmationAt = confirmationAt || null;
+  }
+  await updateDoc(doc(db, 'events', eventId), payload);
+}
+
+export async function setParticipantConfirmStatus(
+  eventId: string,
+  participantId: string,
+  user: User,
+  confirmStatus: ConfirmStatus,
+  subPageId?: string | null,
+  displayNameOverride?: string
+) {
+  const stamp = buildUserStamp(user, displayNameOverride);
+  await updateDoc(doc(getParticipantsCol(eventId, subPageId), participantId), {
+    confirmStatus,
+    confirmUpdatedBy: confirmStatus ? stamp : null,
+    updatedBy: stamp,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function setParticipantReportStatus(
+  eventId: string,
+  participantId: string,
+  user: User,
+  reportStatus: ReportStatus,
+  subPageId?: string | null,
+  displayNameOverride?: string
+) {
+  const stamp = buildUserStamp(user, displayNameOverride);
+  await updateDoc(doc(getParticipantsCol(eventId, subPageId), participantId), {
+    reportStatus,
+    reportUpdatedBy: reportStatus ? stamp : null,
+    updatedBy: stamp,
+    updatedAt: serverTimestamp(),
+  });
 }
 
 export async function setParticipantRemoved(

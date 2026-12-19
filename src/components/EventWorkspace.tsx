@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   BarChart3,
   Calendar,
+  Check,
+  Clock,
   Download,
   ExternalLink,
   Filter,
@@ -23,13 +25,17 @@ import {
   UserCheck,
   UserPlus,
   UserX,
+  X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type {
   AgeGroup,
   ChurchEvent,
+  ConfirmStatus,
+  EventPhase,
   Incharge,
   Participant,
+  ReportStatus,
   StatusFilter,
   SubPage,
   ViewMode,
@@ -41,9 +47,12 @@ import {
   deleteEventPermanently,
   deleteSubPagePermanently,
   setInchargeRemoved,
+  setParticipantConfirmStatus,
   setParticipantRemoved,
+  setParticipantReportStatus,
   updateEventAgeGroups,
   updateEventMetadata,
+  updateEventPhase,
   updateIncharge,
   updateParticipant,
   updateSubPageMetadata,
@@ -62,11 +71,36 @@ export interface SubPageData {
   participants: Participant[];
 }
 
+interface PhaseCounts {
+  expected: number;
+  confirmed: number;
+  declined: number;
+  attended: number;
+  absent: number;
+}
+
+function computePhaseCounts(items: Participant[], activeIncIds: Set<string>): PhaseCounts {
+  let expected = 0;
+  let confirmed = 0;
+  let declined = 0;
+  let attended = 0;
+  let absent = 0;
+  for (const p of items) {
+    if (p.isRemoved || !activeIncIds.has(p.inchargeId)) continue;
+    expected++;
+    if (p.confirmStatus === 'confirmed') confirmed++;
+    else if (p.confirmStatus === 'declined') declined++;
+    if (p.reportStatus === 'attended') attended++;
+    else if (p.reportStatus === 'absent') absent++;
+  }
+  return { expected, confirmed, declined, attended, absent };
+}
+
 interface EventWorkspaceProps {
   event: ChurchEvent;
   subPages: SubPage[];
   visibleSubPages: SubPage[];
-  activeSubPageId: string | null; // null = main page overview/direct
+  activeSubPageId: string | null;
   isSubPageOnlyUser: boolean;
   subPageDataMap: Record<string, SubPageData>;
   incharges: Incharge[];
@@ -106,6 +140,7 @@ export function EventWorkspace({
   const [groupFilter, setGroupFilter] = useState<string>('ALL');
   const [inchargeFilter, setInchargeFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
+  const [showTimeInput, setShowTimeInput] = useState(false);
 
   // Modals
   const [showAgeGroupsModal, setShowAgeGroupsModal] = useState(false);
@@ -130,6 +165,13 @@ export function EventWorkspace({
   const canManageEvent = isAdmin || event.createdBy?.uid === currentUser.uid;
   const canManageActiveSubPage =
     canManageEvent || (activeSubPage && activeSubPage.createdBy?.uid === currentUser.uid);
+
+  // Effective event phase (auto-activates Confirmation when Appointed Time arrives!)
+  const storedPhase: EventPhase = event.eventPhase || 'expectation';
+  const confirmationTimeReached =
+    !!event.confirmationAt && new Date(event.confirmationAt).getTime() <= Date.now();
+  const effectivePhase: EventPhase =
+    storedPhase === 'expectation' && confirmationTimeReached ? 'confirmation' : storedPhase;
 
   const scopeGroupsSource = activeSubPage?.ageGroups?.length
     ? activeSubPage.ageGroups
@@ -158,6 +200,10 @@ export function EventWorkspace({
     () => sortedIncharges.filter((i) => !i.isRemoved),
     [sortedIncharges]
   );
+  const activeIncIdSet = useMemo(
+    () => new Set(activeIncharges.map((i) => i.id)),
+    [activeIncharges]
+  );
 
   const activeParticipants = useMemo(
     () => participants.filter((p) => !p.isRemoved),
@@ -173,17 +219,21 @@ export function EventWorkspace({
   const countsByGroup = useMemo(() => {
     const counts: Record<string, number> = {};
     sortedGroups.forEach((g) => (counts[g.id] = 0));
-    const activeIncIds = new Set(activeIncharges.map((i) => i.id));
     for (const p of activeParticipants) {
-      if (!activeIncIds.has(p.inchargeId)) continue;
+      if (!activeIncIdSet.has(p.inchargeId)) continue;
       if (counts[p.ageGroupId] !== undefined) counts[p.ageGroupId]++;
     }
     return counts;
-  }, [sortedGroups, activeIncharges, activeParticipants]);
+  }, [sortedGroups, activeIncIdSet, activeParticipants]);
 
   const genderTotals = useMemo(
     () => computeGenderTotals(sortedGroups, countsByGroup),
     [sortedGroups, countsByGroup]
+  );
+
+  const scopePhaseCounts = useMemo(
+    () => computePhaseCounts(participants, activeIncIdSet),
+    [participants, activeIncIdSet]
   );
 
   const countsByIncharge = useMemo(() => {
@@ -204,17 +254,34 @@ export function EventWorkspace({
 
   const grandTotal = genderTotals.total;
 
-  // Sub-page rollup totals (for Main Page overview & tab count badges)
+  // Sub-page rollup totals (including 3-stage status counts!)
   const subPageStats = useMemo(() => {
     const stats: Record<
       string,
-      { male: number; female: number; other: number; total: number; incharges: number }
+      {
+        male: number;
+        female: number;
+        other: number;
+        total: number;
+        incharges: number;
+      } & PhaseCounts
     > = {};
     for (const sp of subPages) {
       const data = subPageDataMap[sp.id];
       const spGroups = sp.ageGroups?.length ? sp.ageGroups : event.ageGroups || [];
       if (!data) {
-        stats[sp.id] = { male: 0, female: 0, other: 0, total: 0, incharges: 0 };
+        stats[sp.id] = {
+          male: 0,
+          female: 0,
+          other: 0,
+          total: 0,
+          incharges: 0,
+          expected: 0,
+          confirmed: 0,
+          declined: 0,
+          attended: 0,
+          absent: 0,
+        };
         continue;
       }
       const spActiveInc = data.incharges.filter((i) => !i.isRemoved);
@@ -226,45 +293,81 @@ export function EventWorkspace({
         if (cMap[p.ageGroupId] !== undefined) cMap[p.ageGroupId]++;
       }
       const gTot = computeGenderTotals(spGroups, cMap);
-      stats[sp.id] = { ...gTot, incharges: spActiveInc.length };
+      const pTot = computePhaseCounts(data.participants, spIncIds);
+      stats[sp.id] = { ...gTot, ...pTot, incharges: spActiveInc.length };
     }
     return stats;
   }, [subPages, subPageDataMap, event.ageGroups]);
 
-  // Combined rollup across ALL Sub Pages (+ direct Main Page entries when on Main Page)
+  // Combined rollup across ALL Sub Pages (+ direct Main Page entries)
   const combinedRollup = useMemo(() => {
-    let male = 0;
-    let female = 0;
-    let other = 0;
-    let total = 0;
+    const acc = {
+      male: 0,
+      female: 0,
+      other: 0,
+      total: 0,
+      expected: 0,
+      confirmed: 0,
+      declined: 0,
+      attended: 0,
+      absent: 0,
+    };
     for (const sp of visibleSubPages) {
       const s = subPageStats[sp.id];
       if (!s) continue;
-      male += s.male;
-      female += s.female;
-      other += s.other;
-      total += s.total;
+      acc.male += s.male;
+      acc.female += s.female;
+      acc.other += s.other;
+      acc.total += s.total;
+      acc.expected += s.expected;
+      acc.confirmed += s.confirmed;
+      acc.declined += s.declined;
+      acc.attended += s.attended;
+      acc.absent += s.absent;
     }
     if (!activeSubPageId && !isSubPageOnlyUser) {
-      male += genderTotals.male;
-      female += genderTotals.female;
-      other += genderTotals.other;
-      total += genderTotals.total;
+      acc.male += genderTotals.male;
+      acc.female += genderTotals.female;
+      acc.other += genderTotals.other;
+      acc.total += genderTotals.total;
+      acc.expected += scopePhaseCounts.expected;
+      acc.confirmed += scopePhaseCounts.confirmed;
+      acc.declined += scopePhaseCounts.declined;
+      acc.attended += scopePhaseCounts.attended;
+      acc.absent += scopePhaseCounts.absent;
     }
-    return { male, female, other, total };
-  }, [visibleSubPages, subPageStats, activeSubPageId, isSubPageOnlyUser, genderTotals]);
+    return acc;
+  }, [
+    visibleSubPages,
+    subPageStats,
+    activeSubPageId,
+    isSubPageOnlyUser,
+    genderTotals,
+    scopePhaseCounts,
+  ]);
 
   const showMainRollup = !activeSubPageId && !isSubPageOnlyUser && visibleSubPages.length > 0;
-  const kpiTotals = showMainRollup ? combinedRollup : genderTotals;
+  const kpiTotals = showMainRollup
+    ? combinedRollup
+    : { ...genderTotals, ...scopePhaseCounts };
 
   const q = search.trim().toLowerCase();
+
+  const matchesStatusFilter = (p: Participant) => {
+    if (statusFilter === 'active') return !p.isRemoved;
+    if (statusFilter === 'removed') return p.isRemoved;
+    if (statusFilter === 'confirmed') return !p.isRemoved && p.confirmStatus === 'confirmed';
+    if (statusFilter === 'declined') return !p.isRemoved && p.confirmStatus === 'declined';
+    if (statusFilter === 'attended') return !p.isRemoved && p.reportStatus === 'attended';
+    if (statusFilter === 'absent') return !p.isRemoved && p.reportStatus === 'absent';
+    return true;
+  };
 
   const getCellParticipants = (inchargeId: string, ageGroupId: string) =>
     participants
       .filter((p) => {
         if (p.inchargeId !== inchargeId || p.ageGroupId !== ageGroupId) return false;
-        if (statusFilter === 'active' && p.isRemoved) return false;
-        if (statusFilter === 'removed' && !p.isRemoved) return false;
+        if (!matchesStatusFilter(p)) return false;
         if (!q) return true;
         const incName = inchargeMap.get(inchargeId)?.name?.toLowerCase() || '';
         return (
@@ -277,7 +380,7 @@ export function EventWorkspace({
       })
       .sort((a, b) => {
         if (a.isRemoved !== b.isRemoved) return a.isRemoved ? 1 : -1;
-        return (a.createdAt?.toMillis?.() || 0) - (b.createdAt?.toMillis?.() || 0);
+        return (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0);
       });
 
   const filteredIncharges = useMemo(() => {
@@ -299,8 +402,7 @@ export function EventWorkspace({
   const flatParticipants = useMemo(() => {
     return participants
       .filter((p) => {
-        if (statusFilter === 'active' && p.isRemoved) return false;
-        if (statusFilter === 'removed' && !p.isRemoved) return false;
+        if (!matchesStatusFilter(p)) return false;
         if (groupFilter !== 'ALL' && p.ageGroupId !== groupFilter) return false;
         if (inchargeFilter !== 'ALL' && p.inchargeId !== inchargeFilter) return false;
         if (!q) return true;
@@ -316,9 +418,67 @@ export function EventWorkspace({
         );
       })
       .sort((a, b) => (b.updatedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || 0));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [participants, statusFilter, groupFilter, inchargeFilter, q, inchargeMap, groupMap]);
 
-  // Actions (all scoped to activeSubPageId)
+  // Actions
+  const handleChangePhase = async (nextPhase: EventPhase) => {
+    if (!canManageEvent) return;
+    try {
+      await updateEventPhase(event.id, currentUser, nextPhase, undefined, displayName);
+      const label =
+        nextPhase === 'expectation'
+          ? 'Expectation stage active'
+          : nextPhase === 'confirmation'
+            ? 'Confirmation is now Live!'
+            : 'Report stage active (Attend ✓ / Absent ✕)';
+      onToast(label);
+    } catch {
+      onToast('Could not update event stage', 'error');
+    }
+  };
+
+  const handleSaveConfirmationTime = async (val: string) => {
+    if (!canManageEvent) return;
+    try {
+      await updateEventPhase(event.id, currentUser, storedPhase, val || null, displayName);
+      onToast(val ? 'Appointed confirmation time saved' : 'Appointed time cleared');
+      setShowTimeInput(false);
+    } catch {
+      onToast('Could not save time', 'error');
+    }
+  };
+
+  const handleSetConfirm = async (participantId: string, status: ConfirmStatus) => {
+    try {
+      await setParticipantConfirmStatus(
+        event.id,
+        participantId,
+        currentUser,
+        status,
+        activeSubPageId,
+        displayName
+      );
+    } catch {
+      onToast('Could not update confirmation', 'error');
+    }
+  };
+
+  const handleSetReport = async (participantId: string, status: ReportStatus) => {
+    try {
+      await setParticipantReportStatus(
+        event.id,
+        participantId,
+        currentUser,
+        status,
+        activeSubPageId,
+        displayName
+      );
+    } catch {
+      onToast('Could not update attendance', 'error');
+    }
+  };
+
   const handleAddIncharge = async (name: string, notes: string) => {
     try {
       if (editingIncharge) {
@@ -394,7 +554,7 @@ export function EventWorkspace({
     }
     setQuickAddValue('');
     await handleAddParticipant(inchargeId, ageGroupId, trimmed);
-    onToast(`Added ${trimmed}`);
+    onToast(`Added ${trimmed} to Expectation`);
   };
 
   const handleUpdateParticipant = async (
@@ -516,10 +676,98 @@ export function EventWorkspace({
   const scopeLocation = activeSubPage?.location || event.location;
   const scopeLocationUrl = activeSubPage?.locationUrl || event.locationUrl;
 
+  const phases: Array<{ id: EventPhase; label: string; color: string }> = [
+    { id: 'expectation', label: '1. Expectation', color: 'bg-blue-700 text-white' },
+    { id: 'confirmation', label: '2. Confirmation', color: 'bg-amber-500 text-slate-950' },
+    { id: 'report', label: '3. Report', color: 'bg-emerald-600 text-white' },
+  ];
+
+  // Compact green check / red cross control for Confirmation or Report stage
+  const renderPhaseToggle = (p: Participant, compact = true) => {
+    if (p.isRemoved || effectivePhase === 'expectation') return null;
+
+    if (effectivePhase === 'confirmation') {
+      const btnSize = compact ? 'w-4.5 h-4.5' : 'w-6 h-6';
+      const iconSize = compact ? 'w-3 h-3 stroke-[3]' : 'w-3.5 h-3.5 stroke-[2.75]';
+      return (
+        <div
+          className="flex items-center gap-0.5 shrink-0"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() =>
+              handleSetConfirm(p.id, p.confirmStatus === 'confirmed' ? null : 'confirmed')
+            }
+            title="Confirm"
+            className={`${btnSize} rounded flex items-center justify-center border transition cursor-pointer ${
+              p.confirmStatus === 'confirmed'
+                ? 'bg-emerald-600 border-emerald-600 text-white'
+                : 'bg-white border-emerald-300 text-emerald-600 hover:bg-emerald-50'
+            }`}
+          >
+            <Check className={iconSize} />
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              handleSetConfirm(p.id, p.confirmStatus === 'declined' ? null : 'declined')
+            }
+            title="Not Confirmed"
+            className={`${btnSize} rounded flex items-center justify-center border transition cursor-pointer ${
+              p.confirmStatus === 'declined'
+                ? 'bg-rose-600 border-rose-600 text-white'
+                : 'bg-white border-rose-300 text-rose-600 hover:bg-rose-50'
+            }`}
+          >
+            <X className={iconSize} />
+          </button>
+        </div>
+      );
+    }
+
+    // Report stage: Attend (green check) / Absent (red cross)
+    const btnSize = compact ? 'w-4.5 h-4.5' : 'w-6 h-6';
+    const iconSize = compact ? 'w-3 h-3 stroke-[3]' : 'w-3.5 h-3.5 stroke-[2.75]';
+    return (
+      <div
+        className="flex items-center gap-0.5 shrink-0"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          onClick={() =>
+            handleSetReport(p.id, p.reportStatus === 'attended' ? null : 'attended')
+          }
+          title="Attend"
+          className={`${btnSize} rounded flex items-center justify-center border transition cursor-pointer ${
+            p.reportStatus === 'attended'
+              ? 'bg-emerald-600 border-emerald-600 text-white'
+              : 'bg-white border-emerald-300 text-emerald-600 hover:bg-emerald-50'
+          }`}
+        >
+          <Check className={iconSize} />
+        </button>
+        <button
+          type="button"
+          onClick={() => handleSetReport(p.id, p.reportStatus === 'absent' ? null : 'absent')}
+          title="Absent"
+          className={`${btnSize} rounded flex items-center justify-center border transition cursor-pointer ${
+            p.reportStatus === 'absent'
+              ? 'bg-rose-600 border-rose-600 text-white'
+              : 'bg-white border-rose-300 text-rose-600 hover:bg-rose-50'
+          }`}
+        >
+          <X className={iconSize} />
+        </button>
+      </div>
+    );
+  };
+
   return (
-    <div className="max-w-[1600px] mx-auto px-2.5 sm:px-5 py-3 sm:py-4 space-y-3 animate-fade-in">
+    <div className="max-w-[1600px] mx-auto px-2.5 sm:px-5 py-3 sm:py-4 space-y-2.5 animate-fade-in">
       {/* Compact Header Card */}
-      <div className="rounded-2xl bg-white border border-slate-200/80 shadow-sm p-3 sm:p-4 space-y-3">
+      <div className="rounded-2xl bg-white border border-slate-200/80 shadow-sm p-3 sm:p-4 space-y-2.5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
           <div className="flex items-start gap-2.5 min-w-0">
             <button
@@ -540,12 +788,7 @@ export function EventWorkspace({
                 </span>
                 {activeSubPage && (
                   <span className="rounded-full bg-indigo-100 text-indigo-800 px-2 py-0.5 text-[10px] font-bold">
-                    Sub Page: {activeSubPage.title}
-                  </span>
-                )}
-                {event.isArchived && (
-                  <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold">
-                    Archived
+                    Sub: {activeSubPage.title}
                   </span>
                 )}
               </div>
@@ -557,8 +800,8 @@ export function EventWorkspace({
                   <Calendar className="w-3 h-3 text-slate-400" />
                   {formatEventDate(event.date)}
                 </span>
-                {scopeLocation && (
-                  scopeLocationUrl ? (
+                {scopeLocation &&
+                  (scopeLocationUrl ? (
                     <a
                       href={scopeLocationUrl}
                       target="_blank"
@@ -574,8 +817,7 @@ export function EventWorkspace({
                       <MapPin className="w-3 h-3 text-slate-400" />
                       {scopeLocation}
                     </span>
-                  )
-                )}
+                  ))}
                 <span>
                   by <strong className="text-slate-700">{event.createdBy?.name}</strong>
                 </span>
@@ -583,11 +825,11 @@ export function EventWorkspace({
             </div>
           </div>
 
-          {/* Compact Action Buttons */}
+          {/* Action Buttons */}
           <div className="no-print flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               onClick={() => onShare(event, activeSubPage)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#1e3a8a] to-[#2563eb] hover:from-[#172d75] hover:to-[#1d4ed8] text-white px-3 py-1.5 text-[11px] font-semibold shadow-sm cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-[#1e3a8a] to-[#2563eb] hover:from-[#172d75] hover:to-[#1d4ed8] text-white px-2.5 py-1.5 text-[11px] font-semibold shadow-sm cursor-pointer"
             >
               <QrCode className="w-3.5 h-3.5" />
               {activeSubPage ? 'Sub QR' : 'Share / QR'}
@@ -608,7 +850,6 @@ export function EventWorkspace({
                 )
               }
               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
-              title="Export CSV"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">CSV</span>
@@ -669,6 +910,95 @@ export function EventWorkspace({
           </div>
         </div>
 
+        {/* 3-Stage Status Control Bar (Expectation -> Confirmation -> Report) */}
+        <div className="no-print flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-0.5">
+              Stage:
+            </span>
+            {canManageEvent ? (
+              <div className="inline-flex rounded-xl bg-slate-100 p-0.5 gap-0.5">
+                {phases.map((ph) => {
+                  const isActive = effectivePhase === ph.id;
+                  return (
+                    <button
+                      key={ph.id}
+                      type="button"
+                      onClick={() => handleChangePhase(ph.id)}
+                      className={`rounded-lg px-2.5 py-1 text-[10.5px] font-bold transition cursor-pointer ${
+                        isActive ? `${ph.color} shadow-sm` : 'text-slate-600 hover:bg-white/70'
+                      }`}
+                    >
+                      {ph.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-bold ${
+                  effectivePhase === 'expectation'
+                    ? 'bg-blue-100 text-blue-800'
+                    : effectivePhase === 'confirmation'
+                      ? 'bg-amber-100 text-amber-900'
+                      : 'bg-emerald-100 text-emerald-800'
+                }`}
+              >
+                {effectivePhase === 'expectation'
+                  ? '1. Expectation'
+                  : effectivePhase === 'confirmation'
+                    ? '2. Confirmation Live'
+                    : '3. Report Mode (✓ / ✕)'}
+              </span>
+            )}
+          </div>
+
+          {/* Optional Appointed Confirmation Time */}
+          <div className="flex items-center gap-1.5 text-[10.5px]">
+            {event.confirmationAt && !showTimeInput && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 px-2 py-0.5 font-medium">
+                <Clock className="w-3 h-3" />
+                Confirm time: {event.confirmationAt.replace('T', ' ')}
+              </span>
+            )}
+            {canManageEvent && (
+              showTimeInput ? (
+                <div className="flex items-center gap-1">
+                  <input
+                    type="datetime-local"
+                    defaultValue={event.confirmationAt || ''}
+                    onChange={(e) => handleSaveConfirmationTime(e.target.value)}
+                    className="rounded-lg border border-amber-300 bg-white px-2 py-0.5 text-[10.5px] outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleSaveConfirmationTime('')}
+                    className="text-[10px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowTimeInput(false)}
+                    className="text-[10px] font-semibold text-slate-500 hover:underline cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowTimeInput(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-amber-50 text-slate-600 hover:text-amber-800 px-2 py-1 text-[10.5px] font-semibold cursor-pointer"
+                >
+                  <Clock className="w-3 h-3" />
+                  {event.confirmationAt ? 'Edit Time' : 'Set Confirm Time'}
+                </button>
+              )
+            )}
+          </div>
+        </div>
+
         {/* Sub Pages Tab Bar */}
         <div className="no-print flex items-center gap-1.5 overflow-x-auto pb-0.5 pt-2 border-t border-slate-100 custom-scroll">
           <FolderKanban className="w-3.5 h-3.5 text-slate-400 shrink-0 mr-0.5" />
@@ -691,13 +1021,13 @@ export function EventWorkspace({
                   !activeSubPageId ? 'bg-amber-400 text-slate-950' : 'bg-white text-slate-800'
                 }`}
               >
-                {combinedRollup.total}
+                {combinedRollup.expected}
               </span>
             </button>
           )}
 
           {visibleSubPages.map((sp) => {
-            const st = subPageStats[sp.id] || { total: 0, male: 0, female: 0 };
+            const st = subPageStats[sp.id];
             const selected = activeSubPageId === sp.id;
             return (
               <button
@@ -719,7 +1049,7 @@ export function EventWorkspace({
                     selected ? 'bg-white/25 text-white' : 'bg-white text-indigo-800'
                   }`}
                 >
-                  {st.total}
+                  {st?.expected || 0}
                 </span>
               </button>
             );
@@ -739,56 +1069,64 @@ export function EventWorkspace({
           )}
         </div>
 
-        {/* Compact KPI Strip with Grand, Male, Female Totals */}
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-          <div className="rounded-xl bg-gradient-to-br from-[#0f235c] to-[#1e3a8a] text-white px-3 py-2">
-            <p className="text-[9.5px] font-semibold uppercase tracking-wide text-blue-200">
-              {showMainRollup ? 'All Total' : 'Total'}
+        {/* Compact KPI Strip: 3 Status Totals + Male/Female Totals */}
+        <div className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-7 gap-2">
+          <div className="rounded-xl bg-gradient-to-br from-[#0f235c] to-[#1e3a8a] text-white px-2.5 py-2">
+            <p className="text-[9px] font-semibold uppercase tracking-wide text-blue-200">
+              Expected
             </p>
-            <p className="font-display text-xl sm:text-2xl font-extrabold tabular-nums leading-tight">
-              {kpiTotals.total}
+            <p className="font-display text-lg sm:text-xl font-extrabold tabular-nums leading-tight">
+              {kpiTotals.expected}
             </p>
           </div>
-          <div className="rounded-xl bg-sky-50 border border-sky-200/80 px-3 py-2">
-            <p className="text-[9.5px] font-bold uppercase tracking-wide text-sky-700">Male</p>
-            <p className="font-display text-xl sm:text-2xl font-extrabold text-sky-900 tabular-nums leading-tight">
+          <div className="rounded-xl bg-amber-50 border border-amber-200/80 px-2.5 py-2">
+            <p className="text-[9px] font-bold uppercase tracking-wide text-amber-800">
+              Confirmed
+            </p>
+            <p className="font-display text-lg sm:text-xl font-extrabold text-amber-900 tabular-nums leading-tight">
+              {kpiTotals.confirmed}
+            </p>
+          </div>
+          <div className="rounded-xl bg-emerald-50 border border-emerald-200/80 px-2.5 py-2">
+            <p className="text-[9px] font-bold uppercase tracking-wide text-emerald-700">
+              Attend ✓
+            </p>
+            <p className="font-display text-lg sm:text-xl font-extrabold text-emerald-800 tabular-nums leading-tight">
+              {kpiTotals.attended}
+            </p>
+          </div>
+          <div className="rounded-xl bg-rose-50 border border-rose-200/80 px-2.5 py-2">
+            <p className="text-[9px] font-bold uppercase tracking-wide text-rose-700">
+              Absent ✕
+            </p>
+            <p className="font-display text-lg sm:text-xl font-extrabold text-rose-700 tabular-nums leading-tight">
+              {kpiTotals.absent}
+            </p>
+          </div>
+          <div className="rounded-xl bg-sky-50 border border-sky-200/80 px-2.5 py-2">
+            <p className="text-[9px] font-bold uppercase tracking-wide text-sky-700">Male</p>
+            <p className="font-display text-lg sm:text-xl font-extrabold text-sky-900 tabular-nums leading-tight">
               {kpiTotals.male}
             </p>
           </div>
-          <div className="rounded-xl bg-pink-50 border border-pink-200/80 px-3 py-2">
-            <p className="text-[9.5px] font-bold uppercase tracking-wide text-pink-700">Female</p>
-            <p className="font-display text-xl sm:text-2xl font-extrabold text-pink-900 tabular-nums leading-tight">
+          <div className="rounded-xl bg-pink-50 border border-pink-200/80 px-2.5 py-2">
+            <p className="text-[9px] font-bold uppercase tracking-wide text-pink-700">Female</p>
+            <p className="font-display text-lg sm:text-xl font-extrabold text-pink-900 tabular-nums leading-tight">
               {kpiTotals.female}
-            </p>
-          </div>
-          <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2">
-            <p className="text-[9.5px] font-semibold uppercase tracking-wide text-slate-500">
-              Incharges
-            </p>
-            <p className="font-display text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums leading-tight">
-              {activeIncharges.length}
-            </p>
-          </div>
-          <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2">
-            <p className="text-[9.5px] font-semibold uppercase tracking-wide text-slate-500">
-              Groups
-            </p>
-            <p className="font-display text-lg sm:text-xl font-extrabold text-indigo-700 tabular-nums leading-tight">
-              {sortedGroups.length}
             </p>
           </div>
           <button
             onClick={() => setStatusFilter((v) => (v === 'removed' ? 'active' : 'removed'))}
-            className={`text-left rounded-xl border px-3 py-2 transition cursor-pointer ${
+            className={`hidden lg:block text-left rounded-xl border px-2.5 py-2 transition cursor-pointer ${
               statusFilter === 'removed'
-                ? 'bg-rose-50 border-rose-300'
+                ? 'bg-rose-100 border-rose-300'
                 : 'bg-slate-50 border-slate-200/80 hover:border-rose-200'
             }`}
           >
-            <p className="text-[9.5px] font-semibold uppercase tracking-wide text-rose-600">
+            <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">
               Removed
             </p>
-            <p className="font-display text-lg sm:text-xl font-extrabold text-rose-700 tabular-nums leading-tight">
+            <p className="font-display text-lg sm:text-xl font-extrabold text-slate-700 tabular-nums leading-tight">
               {removedParticipantsCount}
             </p>
           </button>
@@ -798,116 +1136,113 @@ export function EventWorkspace({
       {/* Main Page Sub Pages Rollup Summary */}
       {showMainRollup && (
         <div className="rounded-2xl bg-white border border-indigo-200/80 shadow-sm overflow-hidden">
-          <div className="px-4 py-2.5 bg-indigo-50/70 border-b border-indigo-100 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <FolderKanban className="w-4 h-4 text-indigo-700" />
-              <h2 className="font-display text-xs sm:text-sm font-bold text-indigo-950">
+          <div className="px-4 py-2 bg-indigo-50/70 border-b border-indigo-100 flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-1.5">
+              <FolderKanban className="w-3.5 h-3.5 text-indigo-700" />
+              <h2 className="font-display text-xs font-bold text-indigo-950">
                 Sub Pages Summary ({visibleSubPages.length})
               </h2>
             </div>
-            <span className="text-[11px] font-bold text-indigo-900 tabular-nums">
-              Combined: {combinedRollup.total} (M: {combinedRollup.male} · F: {combinedRollup.female})
+            <span className="text-[10.5px] font-bold text-indigo-900 tabular-nums">
+              Exp: {combinedRollup.expected} · Conf: {combinedRollup.confirmed} · ✓{' '}
+              {combinedRollup.attended} · ✕ {combinedRollup.absent}
             </span>
           </div>
           <div className="overflow-x-auto custom-scroll">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                  <th className="px-4 py-2">Sub Page</th>
-                  <th className="px-3 py-2 text-center text-sky-700">Male</th>
-                  <th className="px-3 py-2 text-center text-pink-700">Female</th>
-                  <th className="px-3 py-2 text-center">Other</th>
-                  <th className="px-3 py-2 text-center text-blue-950">Total</th>
-                  <th className="px-4 py-2 text-right">Actions</th>
+                  <th className="px-3.5 py-2">Sub Page</th>
+                  <th className="px-2.5 py-2 text-center text-blue-900">Expected</th>
+                  <th className="px-2.5 py-2 text-center text-amber-700">Confirmed</th>
+                  <th className="px-2.5 py-2 text-center text-emerald-700">Attend ✓</th>
+                  <th className="px-2.5 py-2 text-center text-rose-600">Absent ✕</th>
+                  <th className="px-2.5 py-2 text-center text-sky-700">Male</th>
+                  <th className="px-2.5 py-2 text-center text-pink-700">Female</th>
+                  <th className="px-3.5 py-2 text-right">Open</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {visibleSubPages.map((sp) => {
-                  const s = subPageStats[sp.id] || { male: 0, female: 0, other: 0, total: 0 };
+                  const s = subPageStats[sp.id] || {
+                    expected: 0,
+                    confirmed: 0,
+                    attended: 0,
+                    absent: 0,
+                    male: 0,
+                    female: 0,
+                  };
                   return (
                     <tr key={sp.id} className="hover:bg-blue-50/30">
-                      <td className="px-4 py-2 font-bold text-slate-900">
+                      <td className="px-3.5 py-2 font-bold text-slate-900">
                         <button
                           onClick={() => onSelectSubPage(sp.id)}
                           className="hover:text-blue-700 hover:underline text-left cursor-pointer"
                         >
                           {sp.title}
                         </button>
-                        {sp.location && (
-                          <span className="block text-[10px] font-normal text-slate-500">
-                            {sp.location}
-                          </span>
-                        )}
                       </td>
-                      <td className="px-3 py-2 text-center font-bold text-sky-800 tabular-nums">
+                      <td className="px-2.5 py-2 text-center font-extrabold text-blue-950 tabular-nums">
+                        {s.expected}
+                      </td>
+                      <td className="px-2.5 py-2 text-center font-bold text-amber-800 tabular-nums">
+                        {s.confirmed}
+                      </td>
+                      <td className="px-2.5 py-2 text-center font-bold text-emerald-700 tabular-nums">
+                        {s.attended}
+                      </td>
+                      <td className="px-2.5 py-2 text-center font-bold text-rose-600 tabular-nums">
+                        {s.absent}
+                      </td>
+                      <td className="px-2.5 py-2 text-center font-semibold text-sky-800 tabular-nums">
                         {s.male}
                       </td>
-                      <td className="px-3 py-2 text-center font-bold text-pink-800 tabular-nums">
+                      <td className="px-2.5 py-2 text-center font-semibold text-pink-800 tabular-nums">
                         {s.female}
                       </td>
-                      <td className="px-3 py-2 text-center font-semibold text-slate-600 tabular-nums">
-                        {s.other}
-                      </td>
-                      <td className="px-3 py-2 text-center font-extrabold text-blue-950 tabular-nums">
-                        {s.total}
-                      </td>
-                      <td className="px-4 py-2 text-right whitespace-nowrap">
+                      <td className="px-3.5 py-2 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
                           <button
                             onClick={() => onSelectSubPage(sp.id)}
-                            className="rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 px-2.5 py-1 text-[10.5px] font-semibold cursor-pointer"
+                            className="rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer"
                           >
                             Open
                           </button>
                           <button
                             onClick={() => onShare(event, sp)}
-                            title="Sub Page QR & Link"
+                            title="Sub Page QR"
                             className="p-1 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
                           >
-                            <QrCode className="w-3.5 h-3.5" />
+                            <QrCode className="w-3 h-3" />
                           </button>
                         </div>
                       </td>
                     </tr>
                   );
                 })}
-                {genderTotals.total > 0 && (
-                  <tr className="bg-slate-50/50">
-                    <td className="px-4 py-2 font-semibold text-slate-600">
-                      Main Page Direct Entries
-                    </td>
-                    <td className="px-3 py-2 text-center font-bold text-sky-800 tabular-nums">
-                      {genderTotals.male}
-                    </td>
-                    <td className="px-3 py-2 text-center font-bold text-pink-800 tabular-nums">
-                      {genderTotals.female}
-                    </td>
-                    <td className="px-3 py-2 text-center font-semibold text-slate-600 tabular-nums">
-                      {genderTotals.other}
-                    </td>
-                    <td className="px-3 py-2 text-center font-extrabold text-blue-950 tabular-nums">
-                      {genderTotals.total}
-                    </td>
-                    <td />
-                  </tr>
-                )}
               </tbody>
               <tfoot>
                 <tr className="bg-slate-900 text-white font-bold">
-                  <td className="px-4 py-2 text-[11px] uppercase tracking-wider">
-                    Grand Total (All)
+                  <td className="px-3.5 py-2 text-[10.5px] uppercase tracking-wider">
+                    All Total
                   </td>
-                  <td className="px-3 py-2 text-center text-sky-300 tabular-nums">
+                  <td className="px-2.5 py-2 text-center text-amber-300 tabular-nums">
+                    {combinedRollup.expected}
+                  </td>
+                  <td className="px-2.5 py-2 text-center text-amber-200 tabular-nums">
+                    {combinedRollup.confirmed}
+                  </td>
+                  <td className="px-2.5 py-2 text-center text-emerald-300 tabular-nums">
+                    {combinedRollup.attended}
+                  </td>
+                  <td className="px-2.5 py-2 text-center text-rose-300 tabular-nums">
+                    {combinedRollup.absent}
+                  </td>
+                  <td className="px-2.5 py-2 text-center text-sky-300 tabular-nums">
                     {combinedRollup.male}
                   </td>
-                  <td className="px-3 py-2 text-center text-pink-300 tabular-nums">
+                  <td className="px-2.5 py-2 text-center text-pink-300 tabular-nums">
                     {combinedRollup.female}
-                  </td>
-                  <td className="px-3 py-2 text-center text-slate-300 tabular-nums">
-                    {combinedRollup.other}
-                  </td>
-                  <td className="px-3 py-2 text-center text-amber-300 text-sm font-extrabold tabular-nums">
-                    {combinedRollup.total}
                   </td>
                   <td />
                 </tr>
@@ -920,7 +1255,7 @@ export function EventWorkspace({
       {/* Compact Toolbar */}
       <div className="no-print rounded-2xl bg-white border border-slate-200/80 shadow-sm p-2.5 flex flex-col xl:flex-row xl:items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5 flex-1">
-          <div className="relative flex-1 min-w-[170px] max-w-xs">
+          <div className="relative flex-1 min-w-[165px] max-w-xs">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -935,7 +1270,7 @@ export function EventWorkspace({
           <select
             value={groupFilter}
             onChange={(e) => setGroupFilter(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 outline-none focus:border-blue-600"
+            className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 outline-none"
           >
             <option value="ALL">All Groups</option>
             {sortedGroups.map((g) => (
@@ -948,7 +1283,7 @@ export function EventWorkspace({
           <select
             value={inchargeFilter}
             onChange={(e) => setInchargeFilter(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 outline-none focus:border-blue-600"
+            className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 outline-none"
           >
             <option value="ALL">All Incharges</option>
             {sortedIncharges.map((inc) => (
@@ -961,11 +1296,15 @@ export function EventWorkspace({
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-            className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 outline-none focus:border-blue-600"
+            className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 outline-none"
           >
-            <option value="active">Active</option>
-            <option value="all">All</option>
+            <option value="active">Expected (Active)</option>
+            <option value="confirmed">Confirmed ✓</option>
+            <option value="declined">Not Confirmed ✕</option>
+            <option value="attended">Attended ✓</option>
+            <option value="absent">Absent ✕</option>
             <option value="removed">Removed</option>
+            <option value="all">All</option>
           </select>
         </div>
 
@@ -1010,7 +1349,7 @@ export function EventWorkspace({
         </div>
       </div>
 
-      {/* ===== VIEW 1: COMPACT STICKY TABLE ===== */}
+      {/* ===== VIEW 1: COMPACT STICKY TABLE (+ ADD ON TOP, NAMES BELOW) ===== */}
       {viewMode === 'table' && (
         <div className="rounded-2xl bg-white border border-slate-200/80 shadow-sm overflow-hidden">
           {filteredIncharges.length === 0 ? (
@@ -1046,7 +1385,7 @@ export function EventWorkspace({
                     {visibleGroups.map((g) => (
                       <th
                         key={g.id}
-                        className="sticky top-0 z-20 min-w-[150px] max-w-[195px] bg-slate-50 px-2.5 py-2 border-b border-r border-slate-200"
+                        className="sticky top-0 z-20 min-w-[170px] max-w-[215px] bg-slate-50 px-2.5 py-2 border-b border-r border-slate-200"
                       >
                         <div className="flex items-center justify-between gap-1.5">
                           <div className="flex items-center gap-1.5 min-w-0">
@@ -1151,7 +1490,7 @@ export function EventWorkspace({
                           </div>
                         </td>
 
-                        {/* Scrollable Age Group Cells */}
+                        {/* Scrollable Age Group Cells — ADD BUTTON AT TOP, NAMES BELOW! */}
                         {visibleGroups.map((g) => {
                           const cellItems = getCellParticipants(inc.id, g.id);
                           const activeCellCount = activeParticipants.filter(
@@ -1159,7 +1498,7 @@ export function EventWorkspace({
                           ).length;
                           const cellKey = `${inc.id}__${g.id}`;
                           const isQuickAdding = quickAddCell === cellKey;
-                          const previewItems = cellItems.slice(0, 2);
+                          const previewItems = cellItems.slice(0, 4);
                           const extraCount = cellItems.length - previewItems.length;
 
                           return (
@@ -1167,16 +1506,16 @@ export function EventWorkspace({
                               key={g.id}
                               className="px-2 py-1.5 border-b border-r border-slate-100 align-top hover:bg-blue-50/15"
                             >
-                              <div className="flex flex-col gap-1 min-h-[58px]">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setActiveCell({ inchargeId: inc.id, ageGroupId: g.id })
-                                  }
-                                  className="flex items-center justify-between gap-1 cursor-pointer group/count"
-                                >
-                                  <span
-                                    className={`inline-flex items-center justify-center rounded-md px-1.5 py-0 text-[11px] font-extrabold tabular-nums ${
+                              <div className="flex flex-col gap-1 min-h-[60px]">
+                                {/* TOP ROW: Count Badge + Add Button (ALWAYS AT TOP!) */}
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setActiveCell({ inchargeId: inc.id, ageGroupId: g.id })
+                                    }
+                                    title="View all names"
+                                    className={`inline-flex items-center justify-center rounded-md px-1.5 py-0.5 text-[10.5px] font-extrabold tabular-nums shrink-0 cursor-pointer ${
                                       activeCellCount > 0
                                         ? 'text-white'
                                         : 'bg-slate-100 text-slate-500'
@@ -1186,12 +1525,59 @@ export function EventWorkspace({
                                     }
                                   >
                                     {activeCellCount}
-                                  </span>
-                                  <span className="text-[9.5px] font-semibold text-blue-700 opacity-0 group-hover/count:opacity-100">
-                                    View
-                                  </span>
-                                </button>
+                                  </button>
 
+                                  {!inc.isRemoved && (
+                                    <div className="no-print flex-1 min-w-0">
+                                      {isQuickAdding ? (
+                                        <div className="flex gap-1">
+                                          <input
+                                            type="text"
+                                            autoFocus
+                                            value={quickAddValue}
+                                            onChange={(e) => setQuickAddValue(e.target.value)}
+                                            onKeyDown={(e) => {
+                                              if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                handleQuickAddSubmit(inc.id, g.id);
+                                              } else if (e.key === 'Escape') {
+                                                setQuickAddCell(null);
+                                                setQuickAddValue('');
+                                              }
+                                            }}
+                                            onBlur={() => {
+                                              if (!quickAddValue.trim()) setQuickAddCell(null);
+                                            }}
+                                            placeholder="Name..."
+                                            className="w-full min-w-0 rounded border border-blue-400 bg-white px-1.5 py-0.5 text-[10.5px] outline-none"
+                                          />
+                                          <button
+                                            type="button"
+                                            onMouseDown={(e) => e.preventDefault()}
+                                            onClick={() => handleQuickAddSubmit(inc.id, g.id)}
+                                            className="rounded bg-blue-700 text-white px-1.5 py-0.5 text-[9.5px] font-bold cursor-pointer shrink-0"
+                                          >
+                                            +
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setQuickAddCell(cellKey);
+                                            setQuickAddValue('');
+                                          }}
+                                          className="inline-flex items-center justify-center gap-0.5 rounded-md border border-dashed border-blue-300 bg-blue-50/50 hover:bg-blue-100/70 text-blue-700 px-1.5 py-0.5 text-[10px] font-bold transition w-full cursor-pointer"
+                                        >
+                                          <Plus className="w-2.5 h-2.5" />
+                                          Add New
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+
+                                {/* NAMES BELOW THE ADD BUTTON */}
                                 {previewItems.length > 0 && (
                                   <div className="flex flex-col gap-0.5">
                                     {previewItems.map((p) => (
@@ -1203,25 +1589,38 @@ export function EventWorkspace({
                                         className={`flex items-center justify-between gap-1 rounded px-1.5 py-0.5 text-[10.5px] border cursor-pointer ${
                                           p.isRemoved
                                             ? 'bg-rose-50 border-rose-200 text-rose-800/80'
-                                            : 'bg-slate-50 border-slate-200/70 text-slate-800 hover:border-blue-300'
+                                            : p.reportStatus === 'attended'
+                                              ? 'bg-emerald-50/70 border-emerald-200 text-slate-900'
+                                              : p.reportStatus === 'absent'
+                                                ? 'bg-rose-50/60 border-rose-200 text-slate-700'
+                                                : 'bg-slate-50 border-slate-200/70 text-slate-800 hover:border-blue-300'
                                         }`}
                                       >
                                         <span
-                                          className={`font-medium truncate ${
+                                          className={`font-medium truncate min-w-0 ${
                                             p.isRemoved ? 'line-through' : ''
                                           }`}
+                                          title={`${p.name} — Added by ${p.createdBy?.name}`}
                                         >
                                           {p.name}
                                         </span>
-                                        <span
-                                          className={`text-[8.5px] shrink-0 ${
-                                            p.isRemoved ? 'text-rose-700 font-bold' : 'text-slate-400'
-                                          }`}
-                                        >
-                                          {p.isRemoved
-                                            ? `✕${getShortName(p.removedBy?.name).split(' ')[0]}`
-                                            : getShortName(p.createdBy?.name).split(' ')[0]}
-                                        </span>
+                                        <div className="flex items-center gap-1 shrink-0">
+                                          {effectivePhase === 'expectation' ? (
+                                            <span
+                                              className={`text-[8.5px] ${
+                                                p.isRemoved
+                                                  ? 'text-rose-700 font-bold'
+                                                  : 'text-slate-400'
+                                              }`}
+                                            >
+                                              {p.isRemoved
+                                                ? `✕${getShortName(p.removedBy?.name).split(' ')[0]}`
+                                                : getShortName(p.createdBy?.name).split(' ')[0]}
+                                            </span>
+                                          ) : (
+                                            renderPhaseToggle(p, true)
+                                          )}
+                                        </div>
                                       </div>
                                     ))}
                                     {extraCount > 0 && (
@@ -1233,55 +1632,6 @@ export function EventWorkspace({
                                         className="text-[9.5px] font-bold text-blue-700 hover:underline text-left pl-0.5 cursor-pointer"
                                       >
                                         +{extraCount} more
-                                      </button>
-                                    )}
-                                  </div>
-                                )}
-
-                                {!inc.isRemoved && (
-                                  <div className="no-print mt-auto">
-                                    {isQuickAdding ? (
-                                      <div className="flex gap-1">
-                                        <input
-                                          type="text"
-                                          autoFocus
-                                          value={quickAddValue}
-                                          onChange={(e) => setQuickAddValue(e.target.value)}
-                                          onKeyDown={(e) => {
-                                            if (e.key === 'Enter') {
-                                              e.preventDefault();
-                                              handleQuickAddSubmit(inc.id, g.id);
-                                            } else if (e.key === 'Escape') {
-                                              setQuickAddCell(null);
-                                              setQuickAddValue('');
-                                            }
-                                          }}
-                                          onBlur={() => {
-                                            if (!quickAddValue.trim()) setQuickAddCell(null);
-                                          }}
-                                          placeholder="Name..."
-                                          className="w-full min-w-0 rounded border border-blue-400 bg-white px-1.5 py-0.5 text-[10.5px] outline-none"
-                                        />
-                                        <button
-                                          type="button"
-                                          onMouseDown={(e) => e.preventDefault()}
-                                          onClick={() => handleQuickAddSubmit(inc.id, g.id)}
-                                          className="rounded bg-blue-700 text-white px-1.5 py-0.5 text-[9.5px] font-bold cursor-pointer"
-                                        >
-                                          +
-                                        </button>
-                                      </div>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setQuickAddCell(cellKey);
-                                          setQuickAddValue('');
-                                        }}
-                                        className="inline-flex items-center justify-center gap-0.5 rounded border border-dashed border-slate-300 hover:border-blue-500 hover:bg-blue-50/70 text-slate-500 hover:text-blue-700 px-1.5 py-0.5 text-[10px] font-semibold transition w-full cursor-pointer"
-                                      >
-                                        <Plus className="w-2.5 h-2.5" />
-                                        Add
                                       </button>
                                     )}
                                   </div>
@@ -1312,10 +1662,10 @@ export function EventWorkspace({
 
                 <tfoot>
                   <tr>
-                    <td className="sticky bottom-0 left-0 z-30 bg-[#0f235c] text-white px-3 py-2.5 text-[10.5px] font-extrabold uppercase tracking-wider sticky-col-shadow">
+                    <td className="sticky bottom-0 left-0 z-30 bg-[#0f235c] text-white px-3 py-2 text-[10px] font-extrabold uppercase tracking-wider sticky-col-shadow">
                       Total
-                      <span className="block text-[9px] font-semibold normal-case text-blue-200">
-                        M: {genderTotals.male} · F: {genderTotals.female}
+                      <span className="block text-[8.5px] font-semibold normal-case text-blue-200">
+                        M:{genderTotals.male} F:{genderTotals.female}
                       </span>
                     </td>
                     {visibleGroups.map((g) => (
@@ -1331,12 +1681,12 @@ export function EventWorkspace({
                         </span>
                       </td>
                     ))}
-                    <td className="sticky bottom-0 sm:right-0 z-30 bg-amber-400 text-slate-950 px-2.5 py-2 text-center border-t-2 border-amber-500 sticky-col-right-shadow">
-                      <span className="font-display text-lg font-extrabold tabular-nums leading-none">
+                    <td className="sticky bottom-0 sm:right-0 z-30 bg-amber-400 text-slate-950 px-2 py-2 text-center border-t-2 border-amber-500 sticky-col-right-shadow">
+                      <span className="font-display text-base font-extrabold tabular-nums leading-none">
                         {grandTotal}
                       </span>
-                      <span className="block text-[9px] font-bold text-slate-900 tabular-nums">
-                        {genderTotals.male}M/{genderTotals.female}F
+                      <span className="block text-[8.5px] font-bold text-slate-900 tabular-nums">
+                        ✓{scopePhaseCounts.attended}/✕{scopePhaseCounts.absent}
                       </span>
                     </td>
                   </tr>
@@ -1350,12 +1700,12 @@ export function EventWorkspace({
       {/* ===== VIEW 2: LIST VIEW ===== */}
       {viewMode === 'list' && (
         <div className="rounded-2xl bg-white border border-slate-200/80 shadow-sm overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-slate-100 flex items-center justify-between text-xs text-slate-600">
+          <div className="px-4 py-2.5 border-b border-slate-100 flex items-center justify-between text-xs text-slate-600 flex-wrap gap-2">
             <span className="font-semibold">{flatParticipants.length} record(s)</span>
-            <span className="font-bold tabular-nums">
-              <span className="text-sky-700">M: {genderTotals.male}</span> ·{' '}
-              <span className="text-pink-700">F: {genderTotals.female}</span> ·{' '}
-              <span className="text-blue-900">Total: {grandTotal}</span>
+            <span className="font-bold tabular-nums text-[11px]">
+              Exp: {scopePhaseCounts.expected} · Conf: {scopePhaseCounts.confirmed} ·{' '}
+              <span className="text-emerald-700">✓ {scopePhaseCounts.attended}</span> ·{' '}
+              <span className="text-rose-600">✕ {scopePhaseCounts.absent}</span>
             </span>
           </div>
           {flatParticipants.length === 0 ? (
@@ -1396,20 +1746,42 @@ export function EventWorkspace({
                         </span>
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-1">
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 border border-emerald-200/70 px-1.5 py-0 text-[9.5px] font-medium text-emerald-800">
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-slate-100 px-1.5 py-0 text-[9.5px] font-medium text-slate-600">
                           <UserCheck className="w-2.5 h-2.5" />
                           {getShortName(p.createdBy?.name)} · {formatTimestamp(p.createdAt)}
                         </span>
+                        {p.confirmStatus && !p.isRemoved && (
+                          <span
+                            className={`rounded-full px-1.5 py-0 text-[9.5px] font-semibold ${
+                              p.confirmStatus === 'confirmed'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-rose-100 text-rose-700'
+                            }`}
+                          >
+                            {p.confirmStatus === 'confirmed' ? 'Confirmed ✓' : 'Not Confirmed ✕'}
+                          </span>
+                        )}
+                        {p.reportStatus && !p.isRemoved && (
+                          <span
+                            className={`rounded-full px-1.5 py-0 text-[9.5px] font-semibold ${
+                              p.reportStatus === 'attended'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-rose-100 text-rose-700'
+                            }`}
+                          >
+                            {p.reportStatus === 'attended' ? 'Attend ✓' : 'Absent ✕'}
+                          </span>
+                        )}
                         {p.isRemoved && p.removedBy && (
-                          <span className="inline-flex items-center gap-0.5 rounded-full bg-rose-100 border border-rose-200 px-1.5 py-0 text-[9.5px] font-semibold text-rose-800">
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-rose-100 px-1.5 py-0 text-[9.5px] font-semibold text-rose-800">
                             <UserX className="w-2.5 h-2.5" />
-                            Removed: {getShortName(p.removedBy.name)} ·{' '}
-                            {formatTimestamp(p.removedBy.at)}
+                            Removed: {getShortName(p.removedBy.name)}
                           </span>
                         )}
                       </div>
                     </div>
-                    <div className="no-print flex items-center gap-1 shrink-0">
+                    <div className="no-print flex items-center gap-1.5 shrink-0">
+                      {renderPhaseToggle(p, false)}
                       <button
                         onClick={() =>
                           setActiveCell({ inchargeId: p.inchargeId, ageGroupId: p.ageGroupId })
@@ -1442,7 +1814,7 @@ export function EventWorkspace({
         </div>
       )}
 
-      {/* ===== VIEW 3: COMPACT GRID VIEW ===== */}
+      {/* ===== VIEW 3: GRID VIEW ===== */}
       {viewMode === 'grid' && (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
           {filteredIncharges.map((inc) => {
@@ -1540,36 +1912,36 @@ export function EventWorkspace({
 
           <div className="rounded-2xl bg-white border border-slate-200/80 shadow-sm p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-sm font-bold text-slate-900">By Incharge</h3>
-              <span className="text-[11px] font-bold text-slate-500">
-                {activeIncharges.length} Leaders
+              <h3 className="font-display text-sm font-bold text-slate-900">Stage Summary</h3>
+              <span className="text-[11px] font-bold text-slate-500 uppercase">
+                {effectivePhase}
               </span>
             </div>
-            <div className="space-y-2.5">
-              {[...activeIncharges]
-                .sort((a, b) => (countsByIncharge[b.id]?.total || 0) - (countsByIncharge[a.id]?.total || 0))
-                .map((inc) => {
-                  const st = countsByIncharge[inc.id] || { total: 0, male: 0, female: 0 };
-                  const pct = grandTotal > 0 ? Math.round((st.total / grandTotal) * 100) : 0;
-                  return (
-                    <div key={inc.id}>
-                      <div className="flex items-center justify-between text-xs mb-0.5">
-                        <span className="font-semibold text-slate-800 truncate pr-2">
-                          {inc.name}
-                        </span>
-                        <span className="font-bold text-blue-900 tabular-nums shrink-0">
-                          {st.total} <span className="text-[10px] text-slate-500">({st.male}M/{st.female}F)</span>
-                        </span>
-                      </div>
-                      <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-gradient-to-r from-[#1e3a8a] to-[#3b82f6]"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
+            <div className="grid grid-cols-2 gap-2.5 text-center">
+              <div className="rounded-xl bg-blue-50 border border-blue-200 p-3">
+                <p className="text-[10px] font-bold uppercase text-blue-700">1. Expected</p>
+                <p className="font-display text-2xl font-extrabold text-blue-950 tabular-nums">
+                  {kpiTotals.expected}
+                </p>
+              </div>
+              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3">
+                <p className="text-[10px] font-bold uppercase text-amber-800">2. Confirmed</p>
+                <p className="font-display text-2xl font-extrabold text-amber-900 tabular-nums">
+                  {kpiTotals.confirmed}
+                </p>
+              </div>
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3">
+                <p className="text-[10px] font-bold uppercase text-emerald-700">3. Attend ✓</p>
+                <p className="font-display text-2xl font-extrabold text-emerald-800 tabular-nums">
+                  {kpiTotals.attended}
+                </p>
+              </div>
+              <div className="rounded-xl bg-rose-50 border border-rose-200 p-3">
+                <p className="text-[10px] font-bold uppercase text-rose-700">3. Absent ✕</p>
+                <p className="font-display text-2xl font-extrabold text-rose-700 tabular-nums">
+                  {kpiTotals.absent}
+                </p>
+              </div>
             </div>
           </div>
         </div>
@@ -1628,9 +2000,12 @@ export function EventWorkspace({
         ageGroup={drawerAgeGroup}
         allAgeGroups={sortedGroups}
         participants={participants}
+        effectivePhase={effectivePhase}
         onAdd={handleAddParticipant}
         onUpdate={handleUpdateParticipant}
         onSetRemoved={handleSetParticipantRemoved}
+        onSetConfirm={handleSetConfirm}
+        onSetReport={handleSetReport}
         onClose={() => setActiveCell(null)}
       />
     </div>

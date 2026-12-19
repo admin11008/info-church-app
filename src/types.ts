@@ -33,6 +33,10 @@ export interface AgeGroup {
 
 export type EventCategory = string;
 
+export type EventPhase = 'expectation' | 'confirmation' | 'report';
+export type ConfirmStatus = 'confirmed' | 'declined' | null;
+export type ReportStatus = 'attended' | 'absent' | null;
+
 export interface ChurchEvent {
   id: string;
   title: string;
@@ -50,6 +54,8 @@ export interface ChurchEvent {
   shareCode: string;
   memberUids: string[];
   subPageOnlyMemberUids?: string[];
+  eventPhase?: EventPhase;
+  confirmationAt?: string | null;
 }
 
 export interface SubPage {
@@ -67,6 +73,8 @@ export interface SubPage {
   shareCode: string;
   memberUids: string[];
   order: number;
+  eventPhase?: EventPhase;
+  confirmationAt?: string | null;
 }
 
 export interface Incharge {
@@ -95,7 +103,18 @@ export interface Participant {
   updatedAt?: Timestamp | null;
   isRemoved: boolean;
   removedBy?: UserStamp | null;
+  confirmStatus?: ConfirmStatus;
+  confirmUpdatedBy?: UserStamp | null;
+  reportStatus?: ReportStatus;
+  reportUpdatedBy?: UserStamp | null;
 }
 
 export type ViewMode = 'table' | 'list' | 'grid' | 'summary';
-export type StatusFilter = 'active' | 'removed' | 'all';
+export type StatusFilter =
+  | 'active'
+  | 'removed'
+  | 'all'
+  | 'confirmed'
+  | 'declined'
+  | 'attended'
+  | 'absent';

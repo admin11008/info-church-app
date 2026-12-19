@@ -60,6 +60,8 @@ rules_version = '2';
 //   - shareCode: string (required, 0..64 chars)
 //   - memberUids: list<string> (required, max 500 items; non-creator/non-admin may only append themselves)
 //   - subPageOnlyMemberUids: list<string> (optional, max 500 items; non-creator/non-admin may only append themselves)
+//   - eventPhase: string (optional, 'expectation' | 'confirmation' | 'report'; only creator or admin may change on update)
+//   - confirmationAt: string | null (optional, <= 64 chars ISO datetime string or null; only creator or admin may change on update)
 //
 // Subcollection: events/{eventId}/subpages/{subPageId}
 // Document ID: Sub-page ID (encoded directly in sub-page share links / QR codes)
@@ -78,6 +80,8 @@ rules_version = '2';
 //   - shareCode: string (required, 0..64 chars)
 //   - memberUids: list<string> (required, max 500 items; non-creator/non-parent-creator/non-admin may only append themselves)
 //   - order: number (required, 0..100000)
+//   - eventPhase: string (optional, 'expectation' | 'confirmation' | 'report')
+//   - confirmationAt: string | null (optional, <= 64 chars ISO datetime string or null)
 //
 // Subcollection: events/{eventId}/incharges/{inchargeId}
 //                events/{eventId}/subpages/{subPageId}/incharges/{inchargeId}
@@ -110,6 +114,10 @@ rules_version = '2';
 //   - updatedAt: timestamp (required, recent on create/change)
 //   - isRemoved: bool (required, false on create)
 //   - removedBy: map | null (optional, {uid, name, email?, at?, removedAt?} or null; uid == auth.uid on soft-delete, null/absent on create & restore)
+//   - confirmStatus: string | null (optional, 'confirmed' | 'declined' | null)
+//   - confirmUpdatedBy: map | null (optional, {uid, name, email?} or null; uid == auth.uid when set)
+//   - reportStatus: string | null (optional, 'attended' | 'absent' | null)
+//   - reportUpdatedBy: map | null (optional, {uid, name, email?} or null; uid == auth.uid when set)
 //
 // ===============================================================
 
@@ -246,6 +254,11 @@ service cloud.firestore {
         && incoming.toSet().difference(existing.toSet()).hasOnly([request.auth.uid]);
     }
 
+    function isOptionalActorSelfOrNull(data, fieldName) {
+      let actor = data.get(fieldName, null);
+      return actor == null || actor.uid == request.auth.uid;
+    }
+
     function isValidSelfJoin(fieldName) {
       return affectedKeys().size() == 0
         || (
@@ -307,7 +320,7 @@ service cloud.firestore {
           'id', 'title', 'category', 'date', 'location', 'locationUrl',
           'description', 'ageGroups', 'createdBy', 'createdAt', 'updatedAt',
           'updatedBy', 'isArchived', 'shareCode', 'memberUids',
-          'subPageOnlyMemberUids'
+          'subPageOnlyMemberUids', 'eventPhase', 'confirmationAt'
         ])
         && isNonEmptyString(data.id, 128)
         && data.id == eventId
@@ -333,7 +346,9 @@ service cloud.firestore {
           data.subPageOnlyMemberUids is list
           && data.subPageOnlyMemberUids.size() <= 500
           && (data.subPageOnlyMemberUids.size() == 0 || isNonEmptyString(data.subPageOnlyMemberUids[0], 128))
-        ));
+        ))
+        && (!('eventPhase' in data) || (data.eventPhase is string && data.eventPhase in ['expectation', 'confirmation', 'report']))
+        && (!('confirmationAt' in data) || data.confirmationAt == null || isBoundedString(data.confirmationAt, 64));
     }
 
     function isValidSubPage(data, eventId, subPageId) {
@@ -345,7 +360,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'eventId', 'title', 'location', 'locationUrl', 'ageGroups',
           'createdBy', 'createdAt', 'updatedBy', 'updatedAt',
-          'isArchived', 'shareCode', 'memberUids', 'order'
+          'isArchived', 'shareCode', 'memberUids', 'order',
+          'eventPhase', 'confirmationAt'
         ])
         && isNonEmptyString(data.id, 128)
         && data.id == subPageId
@@ -368,7 +384,9 @@ service cloud.firestore {
         && (data.memberUids.size() == 0 || isNonEmptyString(data.memberUids[0], 128))
         && data.order is number
         && data.order >= 0
-        && data.order <= 100000;
+        && data.order <= 100000
+        && (!('eventPhase' in data) || (data.eventPhase is string && data.eventPhase in ['expectation', 'confirmation', 'report']))
+        && (!('confirmationAt' in data) || data.confirmationAt == null || isBoundedString(data.confirmationAt, 64));
     }
 
     function isValidIncharge(data, inchargeId) {
@@ -404,7 +422,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'inchargeId', 'ageGroupId', 'name', 'note',
-          'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'isRemoved', 'removedBy'
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'isRemoved', 'removedBy',
+          'confirmStatus', 'confirmUpdatedBy', 'reportStatus', 'reportUpdatedBy'
         ])
         && isNonEmptyString(data.id, 128)
         && data.id == participantId
@@ -417,7 +436,11 @@ service cloud.firestore {
         && isValidActorMap(data.updatedBy)
         && data.updatedAt is timestamp
         && data.isRemoved is bool
-        && (!('removedBy' in data) || isValidRemovalMap(data.removedBy));
+        && (!('removedBy' in data) || isValidRemovalMap(data.removedBy))
+        && (!('confirmStatus' in data) || data.confirmStatus == null || (data.confirmStatus is string && data.confirmStatus in ['confirmed', 'declined']))
+        && (!('confirmUpdatedBy' in data) || data.confirmUpdatedBy == null || isValidActorMap(data.confirmUpdatedBy))
+        && (!('reportStatus' in data) || data.reportStatus == null || (data.reportStatus is string && data.reportStatus in ['attended', 'absent']))
+        && (!('reportUpdatedBy' in data) || data.reportUpdatedBy == null || isValidActorMap(data.reportUpdatedBy));
     }
 
     // ===============================================================
@@ -542,7 +565,7 @@ service cloud.firestore {
             && (
               isAdmin()
               || resource.data.createdBy.uid == request.auth.uid
-              || !affectedKeys().hasAny(['isArchived'])
+              || !affectedKeys().hasAny(['isArchived', 'eventPhase', 'confirmationAt'])
             )
             && (
               isAdmin()
@@ -610,7 +633,9 @@ service cloud.firestore {
           && isRecent(request.resource.data.createdAt)
           && isRecent(request.resource.data.updatedAt)
           && request.resource.data.isRemoved == false
-          && (!('removedBy' in request.resource.data) || request.resource.data.removedBy == null);
+          && (!('removedBy' in request.resource.data) || request.resource.data.removedBy == null)
+          && isOptionalActorSelfOrNull(request.resource.data, 'confirmUpdatedBy')
+          && isOptionalActorSelfOrNull(request.resource.data, 'reportUpdatedBy');
 
         allow update: if isActiveUser()
           && isValidParticipant(request.resource.data, participantId)
@@ -622,6 +647,14 @@ service cloud.firestore {
           && (
             !affectedKeys().hasAny(['updatedAt'])
             || isRecent(request.resource.data.updatedAt)
+          )
+          && (
+            !affectedKeys().hasAny(['confirmUpdatedBy'])
+            || isOptionalActorSelfOrNull(request.resource.data, 'confirmUpdatedBy')
+          )
+          && (
+            !affectedKeys().hasAny(['reportUpdatedBy'])
+            || isOptionalActorSelfOrNull(request.resource.data, 'reportUpdatedBy')
           )
           && isValidSoftDeleteTransition();
 
@@ -732,7 +765,9 @@ service cloud.firestore {
             && isRecent(request.resource.data.createdAt)
             && isRecent(request.resource.data.updatedAt)
             && request.resource.data.isRemoved == false
-            && (!('removedBy' in request.resource.data) || request.resource.data.removedBy == null);
+            && (!('removedBy' in request.resource.data) || request.resource.data.removedBy == null)
+            && isOptionalActorSelfOrNull(request.resource.data, 'confirmUpdatedBy')
+            && isOptionalActorSelfOrNull(request.resource.data, 'reportUpdatedBy');
 
           allow update: if isActiveUser()
             && isValidParticipant(request.resource.data, participantId)
@@ -744,6 +779,14 @@ service cloud.firestore {
             && (
               !affectedKeys().hasAny(['updatedAt'])
               || isRecent(request.resource.data.updatedAt)
+            )
+            && (
+              !affectedKeys().hasAny(['confirmUpdatedBy'])
+              || isOptionalActorSelfOrNull(request.resource.data, 'confirmUpdatedBy')
+            )
+            && (
+              !affectedKeys().hasAny(['reportUpdatedBy'])
+              || isOptionalActorSelfOrNull(request.resource.data, 'reportUpdatedBy')
             )
             && isValidSoftDeleteTransition();
 
