@@ -1,0 +1,495 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — "Info" (project: info-sni-church)
+// ===============================================================
+//
+// Database: (default) — Cloud Firestore (Standard edition)
+// Note: Default deny on all unmatched paths. All dates/audit timestamps
+//       MUST be written with FieldValue.serverTimestamp() (or within the
+//       recent 5-minute window on create / when updatedAt or lastLoginAt changes).
+// Note: Admin identity is currently bootstrapped via email match
+//       ('admin11008@gmail.com') without requiring email_verified so
+//       pre-registered password accounts can sign in immediately. For
+//       hardened production deployments, migrate admin authority to
+//       Firebase Auth custom claims (request.auth.token.admin == true)
+//       or require request.auth.token.email_verified == true.
+// Note: Actor maps ({uid, name, email}) intentionally include email for
+//       accountability inside active-user-only events, incharges, and
+//       participants. Users collection PII remains strictly owner/admin only.
+//
+// Collection: users/{uid}
+// Document ID: Firebase Auth UID
+// Fields:
+//   - uid: string (required, == doc uid, immutable, 1..128 chars)
+//   - email: string (required, matches auth token email on create, immutable for non-admin, valid email <= 254 chars)
+//   - displayName: string (required, 0..120 chars)
+//   - photoURL: string | null (optional, valid http/https URL <= 2048 chars or null)
+//   - provider: string (required, 'google' | 'password', immutable for non-admin)
+//   - role: string (required, 'admin' | 'member', non-admin can only create 'member' and cannot modify)
+//   - isRemoved: bool (required, non-admin can only create false and cannot modify)
+//   - removedBy: map | null (optional, {uid, name, email?, at?, removedAt?} or null)
+//   - createdAt: timestamp (required, immutable, recent on create)
+//   - lastLoginAt: timestamp (required, recent on create/change)
+//   - joinedEventIds: list<string> (optional, max 500 items)
+//
+// Collection: events/{eventId}
+// Document ID: Event ID (encoded directly in share links / QR codes)
+// Fields:
+//   - id: string (required, == eventId, immutable, 1..128 chars)
+//   - title: string (required, 1..160 chars)
+//   - category: string (required, 0..80 chars)
+//   - date: string (required, 0..64 chars)
+//   - location: string (required, 0..200 chars)
+//   - description: string (required, 0..2000 chars)
+//   - ageGroups: list<map> (required, max 30 items; first element must be a map if non-empty)
+//   - createdBy: map (required, immutable, {uid, name, email?}, uid == auth.uid on create)
+//   - createdAt: timestamp (required, immutable, recent on create)
+//   - updatedAt: timestamp (required, recent on create/change)
+//   - updatedBy: map (required, {uid, name, email?}, uid == auth.uid on create/change)
+//   - isArchived: bool (required; only creator or admin may change)
+//   - shareCode: string (required, 0..64 chars)
+//   - memberUids: list<string> (required, max 500 items; non-creator/non-admin may only append themselves)
+//
+// Subcollection: events/{eventId}/incharges/{inchargeId}
+// Document ID: Incharge ID
+// Fields:
+//   - id: string (required, == inchargeId, immutable, 1..128 chars)
+//   - name: string (required, 1..120 chars)
+//   - notes: string (required, 0..1000 chars)
+//   - order: number (required, 0..100000)
+//   - createdBy: map (required, immutable, {uid, name, email?}, uid == auth.uid on create)
+//   - createdAt: timestamp (required, immutable, recent on create)
+//   - updatedBy: map (required, {uid, name, email?}, uid == auth.uid on create/change)
+//   - updatedAt: timestamp (required, recent on create/change)
+//   - isRemoved: bool (required, false on create)
+//   - removedBy: map | null (optional, {uid, name, email?, at?, removedAt?} or null; uid == auth.uid on soft-delete, null/absent on create & restore)
+//
+// Subcollection: events/{eventId}/participants/{participantId}
+// Document ID: Participant ID
+// Fields:
+//   - id: string (required, == participantId, immutable, 1..128 chars)
+//   - inchargeId: string (required, 1..128 chars)
+//   - ageGroupId: string (required, 1..128 chars)
+//   - name: string (required, 1..120 chars)
+//   - note: string (required, 0..1000 chars)
+//   - createdBy: map (required, immutable, {uid, name, email?}, uid == auth.uid on create)
+//   - createdAt: timestamp (required, immutable, recent on create)
+//   - updatedBy: map (required, {uid, name, email?}, uid == auth.uid on create/change)
+//   - updatedAt: timestamp (required, recent on create/change)
+//   - isRemoved: bool (required, false on create)
+//   - removedBy: map | null (optional, {uid, name, email?, at?, removedAt?} or null; uid == auth.uid on soft-delete, null/absent on create & restore)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.get('email', null) is string
+        && request.auth.token.email.lower() == 'admin11008@gmail.com';
+    }
+
+    // Active non-removed user check (admin bypasses removal check)
+    function isActiveUser() {
+      return isSignedIn() && (
+        isAdmin()
+        || !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isRemoved', false) != true
+      );
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() <= 254
+        && email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidUrl(url) {
+      return url is string
+        && url.size() > 0
+        && url.size() <= 2048
+        && (url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    function isRecent(time) {
+      return time is timestamp
+        && time > request.time - duration.value(5, 'm')
+        && time <= request.time;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function affectedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function isValidActorMap(actor) {
+      return actor is map
+        && actor.keys().hasAll(['uid', 'name'])
+        && actor.keys().hasOnly(['uid', 'name', 'email'])
+        && isNonEmptyString(actor.uid, 128)
+        && isBoundedString(actor.name, 120)
+        && (!('email' in actor) || isBoundedString(actor.email, 254));
+    }
+
+    function isValidRemovalMap(actor) {
+      return actor == null || (
+        actor is map
+        && actor.keys().hasAll(['uid', 'name'])
+        && actor.keys().hasOnly(['uid', 'name', 'email', 'at', 'removedAt'])
+        && isNonEmptyString(actor.uid, 128)
+        && isBoundedString(actor.name, 120)
+        && (!('email' in actor) || isBoundedString(actor.email, 254))
+        && (!('at' in actor) || actor.at is timestamp)
+        && (!('removedAt' in actor) || actor.removedAt is timestamp)
+      );
+    }
+
+    function isValidSoftDeleteTransition() {
+      let wasRemoved = resource.data.isRemoved == true;
+      let willBeRemoved = request.resource.data.isRemoved == true;
+      return (
+        // Soft-delete transition: false -> true must record current user as removedBy
+        !wasRemoved && willBeRemoved
+        && 'removedBy' in request.resource.data
+        && request.resource.data.removedBy != null
+        && request.resource.data.removedBy.uid == request.auth.uid
+      ) || (
+        // Restore transition: true -> false must clear removedBy
+        wasRemoved && !willBeRemoved
+        && (
+          !('removedBy' in request.resource.data)
+          || request.resource.data.removedBy == null
+        )
+      ) || (
+        // No status change: removedBy must remain unchanged
+        wasRemoved == willBeRemoved
+        && areImmutableFieldsUnchanged(['removedBy'])
+      );
+    }
+
+    function isValidSelfAppendMemberUids() {
+      return request.resource.data.memberUids.hasAll(resource.data.memberUids)
+        && request.resource.data.memberUids.size() <= resource.data.memberUids.size() + 1
+        && request.resource.data.memberUids.toSet()
+             .difference(resource.data.memberUids.toSet())
+             .hasOnly([request.auth.uid]);
+    }
+
+    // ===============================================================
+    // Domain Validators (called in BOTH create and update)
+    // ===============================================================
+
+    function isValidUser(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'provider',
+          'role', 'isRemoved', 'createdAt', 'lastLoginAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoURL', 'provider',
+          'role', 'isRemoved', 'removedBy', 'createdAt', 'lastLoginAt',
+          'joinedEventIds'
+        ])
+        && isNonEmptyString(data.uid, 128)
+        && data.uid == uid
+        && isValidEmail(data.email)
+        && isBoundedString(data.displayName, 120)
+        && (!('photoURL' in data) || data.photoURL == null || isValidUrl(data.photoURL))
+        && data.provider in ['google', 'password']
+        && data.role in ['admin', 'member']
+        && data.isRemoved is bool
+        && (!('removedBy' in data) || isValidRemovalMap(data.removedBy))
+        && data.createdAt is timestamp
+        && data.lastLoginAt is timestamp
+        && (!('joinedEventIds' in data) || (
+          data.joinedEventIds is list
+          && data.joinedEventIds.size() <= 500
+        ));
+    }
+
+    function isValidEvent(data, eventId) {
+      return data.keys().hasAll([
+          'id', 'title', 'category', 'date', 'location', 'description',
+          'ageGroups', 'createdBy', 'createdAt', 'updatedAt', 'updatedBy',
+          'isArchived', 'shareCode', 'memberUids'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'category', 'date', 'location', 'description',
+          'ageGroups', 'createdBy', 'createdAt', 'updatedAt', 'updatedBy',
+          'isArchived', 'shareCode', 'memberUids'
+        ])
+        && isNonEmptyString(data.id, 128)
+        && data.id == eventId
+        && isNonEmptyString(data.title, 160)
+        && isBoundedString(data.category, 80)
+        && isBoundedString(data.date, 64)
+        && isBoundedString(data.location, 200)
+        && isBoundedString(data.description, 2000)
+        && data.ageGroups is list
+        && data.ageGroups.size() <= 30
+        && (data.ageGroups.size() == 0 || data.ageGroups[0] is map)
+        && isValidActorMap(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isValidActorMap(data.updatedBy)
+        && data.isArchived is bool
+        && isBoundedString(data.shareCode, 64)
+        && data.memberUids is list
+        && data.memberUids.size() <= 500;
+    }
+
+    function isValidIncharge(data, inchargeId) {
+      return data.keys().hasAll([
+          'id', 'name', 'notes', 'order', 'createdBy',
+          'createdAt', 'updatedBy', 'updatedAt', 'isRemoved'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'notes', 'order', 'createdBy',
+          'createdAt', 'updatedBy', 'updatedAt', 'isRemoved', 'removedBy'
+        ])
+        && isNonEmptyString(data.id, 128)
+        && data.id == inchargeId
+        && isNonEmptyString(data.name, 120)
+        && isBoundedString(data.notes, 1000)
+        && data.order is number
+        && data.order >= 0
+        && data.order <= 100000
+        && isValidActorMap(data.createdBy)
+        && data.createdAt is timestamp
+        && isValidActorMap(data.updatedBy)
+        && data.updatedAt is timestamp
+        && data.isRemoved is bool
+        && (!('removedBy' in data) || isValidRemovalMap(data.removedBy));
+    }
+
+    function isValidParticipant(data, participantId) {
+      return data.keys().hasAll([
+          'id', 'inchargeId', 'ageGroupId', 'name', 'note',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'isRemoved'
+        ])
+        && data.keys().hasOnly([
+          'id', 'inchargeId', 'ageGroupId', 'name', 'note',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'isRemoved', 'removedBy'
+        ])
+        && isNonEmptyString(data.id, 128)
+        && data.id == participantId
+        && isNonEmptyString(data.inchargeId, 128)
+        && isNonEmptyString(data.ageGroupId, 128)
+        && isNonEmptyString(data.name, 120)
+        && isBoundedString(data.note, 1000)
+        && isValidActorMap(data.createdBy)
+        && data.createdAt is timestamp
+        && isValidActorMap(data.updatedBy)
+        && data.updatedAt is timestamp
+        && data.isRemoved is bool
+        && (!('removedBy' in data) || isValidRemovalMap(data.removedBy));
+    }
+
+    // ===============================================================
+    // users/{uid}
+    // Users can read/update their own profile (unless removed).
+    // Admin can read all users, manage removal/roles, and delete.
+    // ===============================================================
+    match /users/{uid} {
+      allow read: if isSignedIn() && (isOwner(uid) || isAdmin());
+
+      allow create: if isSignedIn()
+        && isOwner(uid)
+        && isValidUser(request.resource.data, uid)
+        && isRecent(request.resource.data.createdAt)
+        && isRecent(request.resource.data.lastLoginAt)
+        && request.resource.data.isRemoved == false
+        && (!('removedBy' in request.resource.data) || request.resource.data.removedBy == null)
+        && (request.resource.data.role == 'member' || isAdmin())
+        && request.auth.token.get('email', null) is string
+        && request.resource.data.email.lower() == request.auth.token.email.lower();
+
+      allow update: if isSignedIn()
+        && isValidUser(request.resource.data, uid)
+        && areImmutableFieldsUnchanged(['uid', 'createdAt'])
+        && (
+          !affectedKeys().hasAny(['lastLoginAt'])
+          || isRecent(request.resource.data.lastLoginAt)
+        )
+        && (
+          (
+            isAdmin()
+            && isValidSoftDeleteTransition()
+          )
+          || (
+            isOwner(uid)
+            && resource.data.isRemoved != true
+            && areImmutableFieldsUnchanged([
+              'email', 'provider', 'role', 'isRemoved', 'removedBy'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // events/{eventId}
+    // Active users can open an event by ID (for shared links / QR),
+    // create events, self-join via memberUids, and collaborate on
+    // counting metadata once joined. Only creator or admin can
+    // archive, remove members, or delete the event.
+    // ===============================================================
+    match /events/{eventId} {
+      allow get: if isActiveUser();
+
+      // Aligned with queries:
+      //   - where('memberUids', 'array-contains', auth.uid)
+      //   - where('createdBy.uid', '==', auth.uid)
+      //   - admin full listing
+      allow list: if isActiveUser() && (
+        isAdmin()
+        || resource.data.createdBy.uid == request.auth.uid
+        || request.auth.uid in resource.data.memberUids
+      );
+
+      allow create: if isActiveUser()
+        && isValidEvent(request.resource.data, eventId)
+        && request.resource.data.createdBy.uid == request.auth.uid
+        && request.resource.data.updatedBy.uid == request.auth.uid
+        && isRecent(request.resource.data.createdAt)
+        && isRecent(request.resource.data.updatedAt);
+
+      allow update: if isActiveUser()
+        && isValidEvent(request.resource.data, eventId)
+        && areImmutableFieldsUnchanged(['id', 'createdBy', 'createdAt'])
+        && (
+          !affectedKeys().hasAny(['updatedBy'])
+          || request.resource.data.updatedBy.uid == request.auth.uid
+        )
+        && (
+          !affectedKeys().hasAny(['updatedAt'])
+          || isRecent(request.resource.data.updatedAt)
+        )
+        && (
+          // Self-join via share link / QR (only adds current user to memberUids)
+          (
+            affectedKeys().hasOnly(['memberUids', 'updatedAt', 'updatedBy'])
+            && isValidSelfAppendMemberUids()
+          )
+          // Collaborative edit by existing member, creator, or admin
+          || (
+            (
+              isAdmin()
+              || resource.data.createdBy.uid == request.auth.uid
+              || request.auth.uid in resource.data.memberUids
+            )
+            && (
+              isAdmin()
+              || resource.data.createdBy.uid == request.auth.uid
+              || !affectedKeys().hasAny(['isArchived'])
+            )
+            && (
+              isAdmin()
+              || resource.data.createdBy.uid == request.auth.uid
+              || !affectedKeys().hasAny(['memberUids'])
+              || isValidSelfAppendMemberUids()
+            )
+          )
+        );
+
+      allow delete: if isActiveUser()
+        && (isAdmin() || resource.data.createdBy.uid == request.auth.uid);
+
+      // =============================================================
+      // events/{eventId}/incharges/{inchargeId}
+      // Deliberately avoids get() on parent event to minimize read
+      // costs and avoid join-time race conditions.
+      // =============================================================
+      match /incharges/{inchargeId} {
+        allow read: if isActiveUser();
+
+        allow create: if isActiveUser()
+          && isValidIncharge(request.resource.data, inchargeId)
+          && request.resource.data.createdBy.uid == request.auth.uid
+          && request.resource.data.updatedBy.uid == request.auth.uid
+          && isRecent(request.resource.data.createdAt)
+          && isRecent(request.resource.data.updatedAt)
+          && request.resource.data.isRemoved == false
+          && (!('removedBy' in request.resource.data) || request.resource.data.removedBy == null);
+
+        allow update: if isActiveUser()
+          && isValidIncharge(request.resource.data, inchargeId)
+          && areImmutableFieldsUnchanged(['id', 'createdBy', 'createdAt'])
+          && (
+            !affectedKeys().hasAny(['updatedBy'])
+            || request.resource.data.updatedBy.uid == request.auth.uid
+          )
+          && (
+            !affectedKeys().hasAny(['updatedAt'])
+            || isRecent(request.resource.data.updatedAt)
+          )
+          && isValidSoftDeleteTransition();
+
+        allow delete: if isAdmin();
+      }
+
+      // =============================================================
+      // events/{eventId}/participants/{participantId}
+      // Deliberately avoids get() on parent event to minimize read
+      // costs and avoid join-time race conditions.
+      // =============================================================
+      match /participants/{participantId} {
+        allow read: if isActiveUser();
+
+        allow create: if isActiveUser()
+          && isValidParticipant(request.resource.data, participantId)
+          && request.resource.data.createdBy.uid == request.auth.uid
+          && request.resource.data.updatedBy.uid == request.auth.uid
+          && isRecent(request.resource.data.createdAt)
+          && isRecent(request.resource.data.updatedAt)
+          && request.resource.data.isRemoved == false
+          && (!('removedBy' in request.resource.data) || request.resource.data.removedBy == null);
+
+        allow update: if isActiveUser()
+          && isValidParticipant(request.resource.data, participantId)
+          && areImmutableFieldsUnchanged(['id', 'createdBy', 'createdAt'])
+          && (
+            !affectedKeys().hasAny(['updatedBy'])
+            || request.resource.data.updatedBy.uid == request.auth.uid
+          )
+          && (
+            !affectedKeys().hasAny(['updatedAt'])
+            || isRecent(request.resource.data.updatedAt)
+          )
+          && isValidSoftDeleteTransition();
+
+        allow delete: if isAdmin();
+      }
+    }
+
+    // Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
