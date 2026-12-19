@@ -1,9 +1,19 @@
 import { useRef, useState } from 'react';
 import { Calendar, Clock, FileText, MapPin, Tag, X, Loader2, Settings2 } from 'lucide-react';
 import type { ChurchEvent } from '../types';
-import { todayIso } from '../utils/format';
 import { CategoryManagerModal } from './CategoryManagerModal';
 import { LocationPickerModal } from './LocationPickerModal';
+
+function splitDateTime(val?: string | null): { d: string; t: string } {
+  if (!val) return { d: '', t: '' };
+  const [d = '', tRaw = ''] = val.split('T');
+  return { d, t: tRaw.slice(0, 5) };
+}
+
+function joinDateTime(d: string, t: string): string | null {
+  if (!d) return null;
+  return `${d}T${t || '00:00'}`;
+}
 
 interface EventFormModalProps {
   open: boolean;
@@ -32,26 +42,38 @@ export function EventFormModal({
   onSubmit,
   onClose,
 }: EventFormModalProps) {
-  const defaultCat = editingEvent?.category || categories[0] || 'Gathering';
+  const initConf = splitDateTime(editingEvent?.confirmationAt);
+  const initRep = splitDateTime(editingEvent?.reportAt);
+
+  // Clean empty defaults when creating a new page!
   const [title, setTitle] = useState(editingEvent?.title || '');
-  const [category, setCategory] = useState<string>(defaultCat);
-  const [date, setDate] = useState(editingEvent?.date || todayIso());
+  const [category, setCategory] = useState<string>(editingEvent?.category || '');
+  const [date, setDate] = useState(editingEvent?.date || '');
   const [time, setTime] = useState(editingEvent?.time || '');
   const [location, setLocation] = useState(editingEvent?.location || '');
   const [locationUrl, setLocationUrl] = useState<string | null>(editingEvent?.locationUrl || null);
   const [description, setDescription] = useState(editingEvent?.description || '');
-  const [confirmationAt, setConfirmationAt] = useState(editingEvent?.confirmationAt || '');
-  const [reportAt, setReportAt] = useState(editingEvent?.reportAt || '');
+
+  const [confDate, setConfDate] = useState(initConf.d);
+  const [confTime, setConfTime] = useState(initConf.t);
+  const [repDate, setRepDate] = useState(initRep.d);
+  const [repTime, setRepTime] = useState(initRep.t);
+
   const [showCatManager, setShowCatManager] = useState(false);
   const [showMapPicker, setShowMapPicker] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const dateInputRef = useRef<HTMLInputElement>(null);
   const timeInputRef = useRef<HTMLInputElement>(null);
+  const confDateRef = useRef<HTMLInputElement>(null);
+  const confTimeRef = useRef<HTMLInputElement>(null);
+  const repDateRef = useRef<HTMLInputElement>(null);
+  const repTimeRef = useRef<HTMLInputElement>(null);
 
   if (!open) return null;
 
-  const allCategoryOptions = categories.includes(category) ? categories : [category, ...categories];
+  const allCategoryOptions =
+    category && !categories.includes(category) ? [category, ...categories] : categories;
 
   const openPicker = (ref: React.RefObject<HTMLInputElement | null>) => {
     const el = ref.current;
@@ -60,7 +82,7 @@ export function EventFormModal({
     try {
       el.showPicker?.();
     } catch {
-      // fallback
+      // browser fallback
     }
   };
 
@@ -70,15 +92,15 @@ export function EventFormModal({
     setSaving(true);
     try {
       await onSubmit({
-        title,
-        category,
+        title: title.trim(),
+        category: category.trim() || 'Other',
         date,
         time: time || null,
         location,
         locationUrl,
         description,
-        confirmationAt: confirmationAt || null,
-        reportAt: reportAt || null,
+        confirmationAt: joinDateTime(confDate, confTime),
+        reportAt: joinDateTime(repDate, repTime),
       });
       onClose();
     } finally {
@@ -101,11 +123,6 @@ export function EventFormModal({
               <h3 className="font-display text-base font-bold text-slate-900">
                 {editingEvent ? 'Edit Event Details' : 'Create New Info Page'}
               </h3>
-              <p className="text-[11px] text-slate-500">
-                {editingEvent
-                  ? 'Update title, category, schedule, or auto-status timers.'
-                  : 'Starts with 7 default Group / Zion categories (customizable).'}
-              </p>
             </div>
             <button
               onClick={onClose}
@@ -127,7 +144,7 @@ export function EventFormModal({
                 maxLength={140}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Bible Education, Sunday Gathering, Youth Meet..."
+                placeholder="Enter title"
                 className="w-full rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white px-3 py-2 text-sm outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-600/10"
               />
             </div>
@@ -153,6 +170,7 @@ export function EventFormModal({
                 onChange={(e) => setCategory(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white px-3 py-2 text-sm outline-none focus:border-blue-600"
               >
+                <option value="">Select category</option>
                 {allCategoryOptions.map((c) => (
                   <option key={c} value={c}>
                     {c}
@@ -205,7 +223,7 @@ export function EventFormModal({
                   <button
                     type="button"
                     onClick={() => openPicker(timeInputRef)}
-                    title="Pick time"
+                    title="Open clock"
                     className="absolute right-2 p-1 rounded-lg text-blue-700 hover:bg-blue-50 cursor-pointer"
                   >
                     <Clock className="w-4 h-4" />
@@ -214,33 +232,128 @@ export function EventFormModal({
               </div>
             </div>
 
-            {/* Optional Auto-Switch Status Timers */}
-            <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 space-y-2">
+            {/* Optional Auto-Switch Status Timers with SEPARATE Calendar & Clock pickers! */}
+            <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 space-y-2.5">
               <p className="text-[11px] font-bold text-slate-700">
-                Auto Status Switch Timers <span className="font-normal text-slate-500">(Optional)</span>
+                Auto Status Switch Timers{' '}
+                <span className="font-normal text-slate-500">(Optional)</span>
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-[10.5px] font-semibold text-amber-800 mb-1">
+
+              {/* Confirmation Date + Time */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <label className="text-[10.5px] font-bold text-amber-800">
                     Confirmation Auto Time
                   </label>
-                  <input
-                    type="datetime-local"
-                    value={confirmationAt}
-                    onChange={(e) => setConfirmationAt(e.target.value)}
-                    className="w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5 text-[11px] outline-none focus:border-amber-500"
-                  />
+                  {(confDate || confTime) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfDate('');
+                        setConfTime('');
+                      }}
+                      className="text-[10px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
                 </div>
-                <div>
-                  <label className="block text-[10.5px] font-semibold text-emerald-800 mb-1">
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="relative flex items-center">
+                    <input
+                      ref={confDateRef}
+                      type="date"
+                      value={confDate}
+                      onChange={(e) => setConfDate(e.target.value)}
+                      onClick={() => openPicker(confDateRef)}
+                      className="w-full rounded-lg border border-amber-300 bg-white pl-2.5 pr-8 py-1.5 text-[11px] outline-none focus:border-amber-500 cursor-pointer"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => openPicker(confDateRef)}
+                      title="Open calendar"
+                      className="absolute right-1.5 p-1 rounded text-amber-700 hover:bg-amber-50 cursor-pointer"
+                    >
+                      <Calendar className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="relative flex items-center">
+                    <input
+                      ref={confTimeRef}
+                      type="time"
+                      value={confTime}
+                      onChange={(e) => setConfTime(e.target.value)}
+                      onClick={() => openPicker(confTimeRef)}
+                      className="w-full rounded-lg border border-amber-300 bg-white pl-2.5 pr-8 py-1.5 text-[11px] outline-none focus:border-amber-500 cursor-pointer"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => openPicker(confTimeRef)}
+                      title="Open clock"
+                      className="absolute right-1.5 p-1 rounded text-amber-700 hover:bg-amber-50 cursor-pointer"
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Report Date + Time */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <label className="text-[10.5px] font-bold text-emerald-800">
                     Report Auto Time
                   </label>
-                  <input
-                    type="datetime-local"
-                    value={reportAt}
-                    onChange={(e) => setReportAt(e.target.value)}
-                    className="w-full rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] outline-none focus:border-emerald-500"
-                  />
+                  {(repDate || repTime) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRepDate('');
+                        setRepTime('');
+                      }}
+                      className="text-[10px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="relative flex items-center">
+                    <input
+                      ref={repDateRef}
+                      type="date"
+                      value={repDate}
+                      onChange={(e) => setRepDate(e.target.value)}
+                      onClick={() => openPicker(repDateRef)}
+                      className="w-full rounded-lg border border-emerald-300 bg-white pl-2.5 pr-8 py-1.5 text-[11px] outline-none focus:border-emerald-500 cursor-pointer"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => openPicker(repDateRef)}
+                      title="Open calendar"
+                      className="absolute right-1.5 p-1 rounded text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+                    >
+                      <Calendar className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="relative flex items-center">
+                    <input
+                      ref={repTimeRef}
+                      type="time"
+                      value={repTime}
+                      onChange={(e) => setRepTime(e.target.value)}
+                      onClick={() => openPicker(repTimeRef)}
+                      className="w-full rounded-lg border border-emerald-300 bg-white pl-2.5 pr-8 py-1.5 text-[11px] outline-none focus:border-emerald-500 cursor-pointer"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => openPicker(repTimeRef)}
+                      title="Open clock"
+                      className="absolute right-1.5 p-1 rounded text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -249,14 +362,14 @@ export function EventFormModal({
             <div>
               <label className="flex items-center gap-1 text-xs font-semibold text-slate-700 mb-1">
                 <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                Location / Hall (Optional)
+                Location
               </label>
               <div className="flex gap-1.5">
                 <input
                   type="text"
                   value={location}
                   onChange={(e) => setLocation(e.target.value)}
-                  placeholder="Type place or tap Pin for map..."
+                  placeholder="Enter location"
                   className="flex-1 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white px-3 py-2 text-sm outline-none focus:border-blue-600"
                 />
                 <button
@@ -283,13 +396,13 @@ export function EventFormModal({
             <div>
               <label className="flex items-center gap-1 text-xs font-semibold text-slate-700 mb-1">
                 <FileText className="w-3.5 h-3.5 text-slate-400" />
-                Description / Notes (Optional)
+                Description / Notes
               </label>
               <textarea
                 rows={2}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Any instructions for leaders counting participants..."
+                placeholder="Enter notes"
                 className="w-full rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white px-3 py-2 text-sm outline-none focus:border-blue-600 resize-none"
               />
             </div>
@@ -321,7 +434,7 @@ export function EventFormModal({
         categories={allCategoryOptions}
         onSave={async (items) => {
           await onSaveCategories(items);
-          if (!items.includes(category) && items.length > 0) setCategory(items[0]);
+          if (category && !items.includes(category)) setCategory('');
         }}
         onClose={() => setShowCatManager(false)}
       />

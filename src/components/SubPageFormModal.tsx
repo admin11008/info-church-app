@@ -84,7 +84,7 @@ export function SubPageFormModal({
                 maxLength={140}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Nellore, Ongole, Gudur, Tirupathi"
+                placeholder="Enter sub page title"
                 className="w-full rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white px-3 py-2 text-sm outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-600/10"
               />
             </div>
@@ -98,7 +98,7 @@ export function SubPageFormModal({
                   type="text"
                   value={location}
                   onChange={(e) => setLocation(e.target.value)}
-                  placeholder="Type place or pin on map..."
+                  placeholder="Enter location"
                   className="flex-1 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white px-3 py-2 text-sm outline-none focus:border-blue-600"
                 />
                 <button

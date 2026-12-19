@@ -1191,24 +1191,52 @@ export function EventWorkspace({
             {isPageCreator &&
               (showTimeInput ? (
                 <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 border border-slate-200 px-2.5 py-1.5">
-                  <label className="flex items-center gap-1 text-[10px] font-bold text-amber-800">
-                    Conf:
+                  <div className="flex items-center gap-1 text-[10px] font-bold text-amber-800">
+                    <span>Conf:</span>
                     <input
-                      type="datetime-local"
-                      defaultValue={event.confirmationAt || ''}
-                      onChange={(e) => handleSaveTimer('confirmationAt', e.target.value)}
-                      className="rounded-md border border-amber-300 bg-white px-1.5 py-0.5 text-[10px] outline-none"
+                      type="date"
+                      defaultValue={event.confirmationAt?.split('T')[0] || ''}
+                      onChange={(e) => {
+                        const d = e.target.value;
+                        const t = event.confirmationAt?.split('T')[1]?.slice(0, 5) || '00:00';
+                        handleSaveTimer('confirmationAt', d ? `${d}T${t}` : '');
+                      }}
+                      className="rounded-md border border-amber-300 bg-white px-1.5 py-0.5 text-[10px] outline-none cursor-pointer"
                     />
-                  </label>
-                  <label className="flex items-center gap-1 text-[10px] font-bold text-emerald-800">
-                    Report:
                     <input
-                      type="datetime-local"
-                      defaultValue={event.reportAt || ''}
-                      onChange={(e) => handleSaveTimer('reportAt', e.target.value)}
-                      className="rounded-md border border-emerald-300 bg-white px-1.5 py-0.5 text-[10px] outline-none"
+                      type="time"
+                      defaultValue={event.confirmationAt?.split('T')[1]?.slice(0, 5) || ''}
+                      onChange={(e) => {
+                        const d = event.confirmationAt?.split('T')[0] || event.date || '';
+                        const t = e.target.value;
+                        if (d && t) handleSaveTimer('confirmationAt', `${d}T${t}`);
+                      }}
+                      className="rounded-md border border-amber-300 bg-white px-1.5 py-0.5 text-[10px] outline-none cursor-pointer"
                     />
-                  </label>
+                  </div>
+                  <div className="flex items-center gap-1 text-[10px] font-bold text-emerald-800">
+                    <span>Report:</span>
+                    <input
+                      type="date"
+                      defaultValue={event.reportAt?.split('T')[0] || ''}
+                      onChange={(e) => {
+                        const d = e.target.value;
+                        const t = event.reportAt?.split('T')[1]?.slice(0, 5) || '00:00';
+                        handleSaveTimer('reportAt', d ? `${d}T${t}` : '');
+                      }}
+                      className="rounded-md border border-emerald-300 bg-white px-1.5 py-0.5 text-[10px] outline-none cursor-pointer"
+                    />
+                    <input
+                      type="time"
+                      defaultValue={event.reportAt?.split('T')[1]?.slice(0, 5) || ''}
+                      onChange={(e) => {
+                        const d = event.reportAt?.split('T')[0] || event.date || '';
+                        const t = e.target.value;
+                        if (d && t) handleSaveTimer('reportAt', `${d}T${t}`);
+                      }}
+                      className="rounded-md border border-emerald-300 bg-white px-1.5 py-0.5 text-[10px] outline-none cursor-pointer"
+                    />
+                  </div>
                   <button
                     type="button"
                     onClick={() => setShowTimeInput(false)}
@@ -2413,7 +2441,7 @@ export function EventWorkspace({
             key={`${showInchargeModal}-${editingIncharge?.id || 'new'}`}
             open={showInchargeModal}
             editingIncharge={editingIncharge}
-            defaultName={editingIncharge ? undefined : displayName}
+            defaultName=""
             onSubmit={handleAddIncharge}
             onClose={() => {
               setShowInchargeModal(false);

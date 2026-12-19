@@ -78,7 +78,7 @@ export function InchargeModal({
               maxLength={100}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Bro. Raju / Pastor Paul / Area 1"
+              placeholder="Enter name"
               className="w-full rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white px-3.5 py-2.5 text-sm outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
             />
           </div>
@@ -91,7 +91,7 @@ export function InchargeModal({
               type="text"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="e.g. North Zone, Fellowship Group B"
+              placeholder="Enter zone / phone / note"
               className="w-full rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white px-3.5 py-2.5 text-sm outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
             />
           </div>
