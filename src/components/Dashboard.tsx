@@ -12,7 +12,7 @@ import {
   Archive,
 } from 'lucide-react';
 import type { ChurchEvent } from '../types';
-import { formatEventDate, formatTimestamp, getShortName, parseShareRoute } from '../utils/format';
+import { formatEventDate, formatEventTime, formatTimestamp, getShortName, parseShareRoute } from '../utils/format';
 
 interface DashboardProps {
   events: ChurchEvent[];
@@ -260,6 +260,7 @@ export function Dashboard({
                     <span className="inline-flex items-center gap-1">
                       <Calendar className="w-3 h-3 text-slate-400" />
                       {formatEventDate(ev.date)}
+                      {ev.time ? ` · ${formatEventTime(ev.time)}` : ''}
                     </span>
                     {ev.location && (
                       <span className="inline-flex items-center gap-1 truncate max-w-[145px]">
@@ -273,7 +274,7 @@ export function Dashboard({
                 <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[10.5px] text-slate-500">
                   <span className="inline-flex items-center gap-1 font-medium text-slate-700">
                     <Users className="w-3 h-3 text-blue-600" />
-                    {ev.ageGroups?.length || 0} groups
+                    {ev.ageGroups?.length || 0} Group / Zion
                   </span>
                   <span className="truncate max-w-[140px]">
                     {getShortName(ev.updatedBy?.name || ev.createdBy?.name)} ·{' '}

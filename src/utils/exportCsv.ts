@@ -48,7 +48,7 @@ export function exportEventSummaryCsv(
   lines.push('');
   lines.push('DETAILED PARTICIPANT LIST');
   lines.push(
-    ['Incharge', 'Age Group', 'Participant Name', 'Status', 'Added By', 'Added At', 'Removed By', 'Removed At']
+    ['Incharge', 'Group / Zion', 'Participant Name', 'Status', 'Added By', 'Added At', 'Removed By', 'Removed At']
       .map(csvCell)
       .join(',')
   );

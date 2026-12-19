@@ -362,7 +362,7 @@ export function AdminPanel({
                     </span>
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    {ev.ageGroups?.length || 0} age groups · {ev.memberUids?.length || 1} member(s)
+                    {ev.ageGroups?.length || 0} Group / Zion · {ev.memberUids?.length || 1} member(s)
                   </p>
                 </div>
 

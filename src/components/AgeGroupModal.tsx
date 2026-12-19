@@ -14,7 +14,7 @@ interface AgeGroupModalProps {
 
 export function AgeGroupModal({
   open,
-  title = 'Manage Age Groups',
+  title = 'Manage Group / Zion',
   ageGroups,
   countsByGroup,
   onSave,
@@ -141,7 +141,7 @@ export function AgeGroupModal({
                     handleAdd();
                   }
                 }}
-                placeholder="New age group (e.g. Senior Male)..."
+                placeholder="New Group / Zion (e.g. Senior Male)..."
                 className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm outline-none focus:border-blue-600"
               />
               <select
@@ -305,7 +305,7 @@ export function AgeGroupModal({
             <div className="flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-[11px] text-amber-900">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <span>
-                A removed age group has existing participants. Their records remain safe in Firestore.
+                A removed Group / Zion has existing participants. Their records remain safe in Firestore.
               </span>
             </div>
           )}
@@ -323,7 +323,7 @@ export function AgeGroupModal({
             disabled={saving || draft.length === 0}
             className="rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
           >
-            {saving ? 'Saving…' : 'Save Age Groups'}
+            {saving ? 'Saving…' : 'Save Group / Zion'}
           </button>
         </div>
       </div>

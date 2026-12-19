@@ -48,6 +48,7 @@ rules_version = '2';
 //   - title: string (required, 1..160 chars)
 //   - category: string (required, 0..80 chars)
 //   - date: string (required, 0..64 chars)
+//   - time: string | null (optional, <= 32 chars or null, e.g. '10:00' or '18:30')
 //   - location: string (required, 0..200 chars)
 //   - locationUrl: string | null (optional, null, '', or valid http/https URL <= 2048 chars)
 //   - description: string (required, 0..2000 chars)
@@ -62,6 +63,7 @@ rules_version = '2';
 //   - subPageOnlyMemberUids: list<string> (optional, max 500 items; non-creator/non-admin may only append themselves)
 //   - eventPhase: string (optional, 'expectation' | 'confirmation' | 'report'; only creator or admin may change on update)
 //   - confirmationAt: string | null (optional, <= 64 chars ISO datetime string or null; only creator or admin may change on update)
+//   - reportAt: string | null (optional, <= 64 chars ISO datetime-local string or null; only creator or admin may change on update)
 //
 // Subcollection: events/{eventId}/subpages/{subPageId}
 // Document ID: Sub-page ID (encoded directly in sub-page share links / QR codes)
@@ -82,6 +84,7 @@ rules_version = '2';
 //   - order: number (required, 0..100000)
 //   - eventPhase: string (optional, 'expectation' | 'confirmation' | 'report')
 //   - confirmationAt: string | null (optional, <= 64 chars ISO datetime string or null)
+//   - reportAt: string | null (optional, <= 64 chars ISO datetime-local string or null)
 //
 // Subcollection: events/{eventId}/incharges/{inchargeId}
 //                events/{eventId}/subpages/{subPageId}/incharges/{inchargeId}
@@ -317,16 +320,17 @@ service cloud.firestore {
           'isArchived', 'shareCode', 'memberUids'
         ])
         && data.keys().hasOnly([
-          'id', 'title', 'category', 'date', 'location', 'locationUrl',
+          'id', 'title', 'category', 'date', 'time', 'location', 'locationUrl',
           'description', 'ageGroups', 'createdBy', 'createdAt', 'updatedAt',
           'updatedBy', 'isArchived', 'shareCode', 'memberUids',
-          'subPageOnlyMemberUids', 'eventPhase', 'confirmationAt'
+          'subPageOnlyMemberUids', 'eventPhase', 'confirmationAt', 'reportAt'
         ])
         && isNonEmptyString(data.id, 128)
         && data.id == eventId
         && isNonEmptyString(data.title, 160)
         && isBoundedString(data.category, 80)
         && isBoundedString(data.date, 64)
+        && (!('time' in data) || data.time == null || isBoundedString(data.time, 32))
         && isBoundedString(data.location, 200)
         && isValidOptionalUrl(data, 'locationUrl')
         && isBoundedString(data.description, 2000)
@@ -348,7 +352,8 @@ service cloud.firestore {
           && (data.subPageOnlyMemberUids.size() == 0 || isNonEmptyString(data.subPageOnlyMemberUids[0], 128))
         ))
         && (!('eventPhase' in data) || (data.eventPhase is string && data.eventPhase in ['expectation', 'confirmation', 'report']))
-        && (!('confirmationAt' in data) || data.confirmationAt == null || isBoundedString(data.confirmationAt, 64));
+        && (!('confirmationAt' in data) || data.confirmationAt == null || isBoundedString(data.confirmationAt, 64))
+        && (!('reportAt' in data) || data.reportAt == null || isBoundedString(data.reportAt, 64));
     }
 
     function isValidSubPage(data, eventId, subPageId) {
@@ -361,7 +366,7 @@ service cloud.firestore {
           'id', 'eventId', 'title', 'location', 'locationUrl', 'ageGroups',
           'createdBy', 'createdAt', 'updatedBy', 'updatedAt',
           'isArchived', 'shareCode', 'memberUids', 'order',
-          'eventPhase', 'confirmationAt'
+          'eventPhase', 'confirmationAt', 'reportAt'
         ])
         && isNonEmptyString(data.id, 128)
         && data.id == subPageId
@@ -386,7 +391,8 @@ service cloud.firestore {
         && data.order >= 0
         && data.order <= 100000
         && (!('eventPhase' in data) || (data.eventPhase is string && data.eventPhase in ['expectation', 'confirmation', 'report']))
-        && (!('confirmationAt' in data) || data.confirmationAt == null || isBoundedString(data.confirmationAt, 64));
+        && (!('confirmationAt' in data) || data.confirmationAt == null || isBoundedString(data.confirmationAt, 64))
+        && (!('reportAt' in data) || data.reportAt == null || isBoundedString(data.reportAt, 64));
     }
 
     function isValidIncharge(data, inchargeId) {
@@ -565,7 +571,7 @@ service cloud.firestore {
             && (
               isAdmin()
               || resource.data.createdBy.uid == request.auth.uid
-              || !affectedKeys().hasAny(['isArchived', 'eventPhase', 'confirmationAt'])
+              || !affectedKeys().hasAny(['isArchived', 'eventPhase', 'confirmationAt', 'reportAt'])
             )
             && (
               isAdmin()

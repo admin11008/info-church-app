@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Calendar, FileText, MapPin, Tag, X, Loader2, Settings2 } from 'lucide-react';
+import { Calendar, Clock, FileText, MapPin, Tag, X, Loader2, Settings2 } from 'lucide-react';
 import type { ChurchEvent } from '../types';
 import { todayIso } from '../utils/format';
 import { CategoryManagerModal } from './CategoryManagerModal';
@@ -14,9 +14,12 @@ interface EventFormModalProps {
     title: string;
     category: string;
     date: string;
+    time: string | null;
     location: string;
     locationUrl: string | null;
     description: string;
+    confirmationAt: string | null;
+    reportAt: string | null;
   }) => Promise<void>;
   onClose: () => void;
 }
@@ -33,27 +36,31 @@ export function EventFormModal({
   const [title, setTitle] = useState(editingEvent?.title || '');
   const [category, setCategory] = useState<string>(defaultCat);
   const [date, setDate] = useState(editingEvent?.date || todayIso());
+  const [time, setTime] = useState(editingEvent?.time || '');
   const [location, setLocation] = useState(editingEvent?.location || '');
   const [locationUrl, setLocationUrl] = useState<string | null>(editingEvent?.locationUrl || null);
   const [description, setDescription] = useState(editingEvent?.description || '');
+  const [confirmationAt, setConfirmationAt] = useState(editingEvent?.confirmationAt || '');
+  const [reportAt, setReportAt] = useState(editingEvent?.reportAt || '');
   const [showCatManager, setShowCatManager] = useState(false);
   const [showMapPicker, setShowMapPicker] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const dateInputRef = useRef<HTMLInputElement>(null);
+  const timeInputRef = useRef<HTMLInputElement>(null);
 
   if (!open) return null;
 
   const allCategoryOptions = categories.includes(category) ? categories : [category, ...categories];
 
-  const openCalendar = () => {
-    const el = dateInputRef.current;
+  const openPicker = (ref: React.RefObject<HTMLInputElement | null>) => {
+    const el = ref.current;
     if (!el) return;
     el.focus();
     try {
       el.showPicker?.();
     } catch {
-      // fallback: browser opens native input picker on click
+      // fallback
     }
   };
 
@@ -66,9 +73,12 @@ export function EventFormModal({
         title,
         category,
         date,
+        time: time || null,
         location,
         locationUrl,
         description,
+        confirmationAt: confirmationAt || null,
+        reportAt: reportAt || null,
       });
       onClose();
     } finally {
@@ -79,22 +89,22 @@ export function EventFormModal({
   return (
     <>
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4 animate-fade-in"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-3 sm:p-4 animate-fade-in"
         onClick={onClose}
       >
         <div
-          className="w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden animate-scale-in"
+          className="w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh] animate-scale-in"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
+          <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 shrink-0">
             <div>
               <h3 className="font-display text-base font-bold text-slate-900">
                 {editingEvent ? 'Edit Event Details' : 'Create New Info Page'}
               </h3>
               <p className="text-[11px] text-slate-500">
                 {editingEvent
-                  ? 'Update title, category, calendar date, or map location.'
-                  : 'Starts with 7 default age groups (customizable anytime).'}
+                  ? 'Update title, category, schedule, or auto-status timers.'
+                  : 'Starts with 7 default Group / Zion categories (customizable).'}
               </p>
             </div>
             <button
@@ -105,7 +115,7 @@ export function EventFormModal({
             </button>
           </div>
 
-          <form onSubmit={handleSubmit} className="p-5 space-y-3.5">
+          <form onSubmit={handleSubmit} className="p-5 space-y-3 overflow-y-auto custom-scroll">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Title <span className="text-rose-500">*</span>
@@ -122,41 +132,41 @@ export function EventFormModal({
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {/* Category with Add/Edit/Remove manager */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="flex items-center gap-1 text-xs font-semibold text-slate-700">
-                    <Tag className="w-3.5 h-3.5 text-slate-400" />
-                    Category
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setShowCatManager(true)}
-                    className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-blue-700 hover:underline cursor-pointer"
-                  >
-                    <Settings2 className="w-3 h-3" />
-                    Manage
-                  </button>
-                </div>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white px-3 py-2 text-sm outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-600/10"
+            {/* Category with Manage */}
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="flex items-center gap-1 text-xs font-semibold text-slate-700">
+                  <Tag className="w-3.5 h-3.5 text-slate-400" />
+                  Category
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowCatManager(true)}
+                  className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-blue-700 hover:underline cursor-pointer"
                 >
-                  {allCategoryOptions.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
+                  <Settings2 className="w-3 h-3" />
+                  Manage
+                </button>
               </div>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white px-3 py-2 text-sm outline-none focus:border-blue-600"
+              >
+                {allCategoryOptions.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-              {/* Date with guaranteed Calendar Picker popup */}
+            {/* Schedule Date & Time */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="flex items-center gap-1 text-xs font-semibold text-slate-700 mb-1">
                   <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                  Date
+                  Schedule Date
                 </label>
                 <div className="relative flex items-center">
                   <input
@@ -164,12 +174,12 @@ export function EventFormModal({
                     type="date"
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
-                    onClick={openCalendar}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white pl-3 pr-9 py-2 text-sm outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-600/10 cursor-pointer"
+                    onClick={() => openPicker(dateInputRef)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white pl-3 pr-9 py-2 text-sm outline-none focus:border-blue-600 cursor-pointer"
                   />
                   <button
                     type="button"
-                    onClick={openCalendar}
+                    onClick={() => openPicker(dateInputRef)}
                     title="Open calendar"
                     className="absolute right-2 p-1 rounded-lg text-blue-700 hover:bg-blue-50 cursor-pointer"
                   >
@@ -177,9 +187,65 @@ export function EventFormModal({
                   </button>
                 </div>
               </div>
+
+              <div>
+                <label className="flex items-center gap-1 text-xs font-semibold text-slate-700 mb-1">
+                  <Clock className="w-3.5 h-3.5 text-slate-400" />
+                  Schedule Time
+                </label>
+                <div className="relative flex items-center">
+                  <input
+                    ref={timeInputRef}
+                    type="time"
+                    value={time}
+                    onChange={(e) => setTime(e.target.value)}
+                    onClick={() => openPicker(timeInputRef)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white pl-3 pr-9 py-2 text-sm outline-none focus:border-blue-600 cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => openPicker(timeInputRef)}
+                    title="Pick time"
+                    className="absolute right-2 p-1 rounded-lg text-blue-700 hover:bg-blue-50 cursor-pointer"
+                  >
+                    <Clock className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
             </div>
 
-            {/* Location with Type + Map Pin button */}
+            {/* Optional Auto-Switch Status Timers */}
+            <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 space-y-2">
+              <p className="text-[11px] font-bold text-slate-700">
+                Auto Status Switch Timers <span className="font-normal text-slate-500">(Optional)</span>
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[10.5px] font-semibold text-amber-800 mb-1">
+                    Confirmation Auto Time
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={confirmationAt}
+                    onChange={(e) => setConfirmationAt(e.target.value)}
+                    className="w-full rounded-lg border border-amber-200 bg-white px-2.5 py-1.5 text-[11px] outline-none focus:border-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10.5px] font-semibold text-emerald-800 mb-1">
+                    Report Auto Time
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={reportAt}
+                    onChange={(e) => setReportAt(e.target.value)}
+                    className="w-full rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Location with Map Pin */}
             <div>
               <label className="flex items-center gap-1 text-xs font-semibold text-slate-700 mb-1">
                 <MapPin className="w-3.5 h-3.5 text-slate-400" />
@@ -191,13 +257,12 @@ export function EventFormModal({
                   value={location}
                   onChange={(e) => setLocation(e.target.value)}
                   placeholder="Type place or tap Pin for map..."
-                  className="flex-1 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white px-3 py-2 text-sm outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-600/10"
+                  className="flex-1 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white px-3 py-2 text-sm outline-none focus:border-blue-600"
                 />
                 <button
                   type="button"
                   onClick={() => setShowMapPicker(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 px-3 py-2 text-xs font-semibold transition cursor-pointer shrink-0"
-                  title="Pick or pin map location"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 px-3 py-2 text-xs font-semibold cursor-pointer shrink-0"
                 >
                   <MapPin className="w-3.5 h-3.5" />
                   Map Pin
@@ -225,7 +290,7 @@ export function EventFormModal({
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Any instructions for leaders counting participants..."
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white px-3 py-2 text-sm outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-600/10 resize-none"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white px-3 py-2 text-sm outline-none focus:border-blue-600 resize-none"
               />
             </div>
 

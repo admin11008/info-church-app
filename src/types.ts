@@ -42,6 +42,7 @@ export interface ChurchEvent {
   title: string;
   category: EventCategory;
   date: string;
+  time?: string | null;
   location: string;
   locationUrl?: string | null;
   description: string;
@@ -56,6 +57,7 @@ export interface ChurchEvent {
   subPageOnlyMemberUids?: string[];
   eventPhase?: EventPhase;
   confirmationAt?: string | null;
+  reportAt?: string | null;
 }
 
 export interface SubPage {
@@ -75,6 +77,7 @@ export interface SubPage {
   order: number;
   eventPhase?: EventPhase;
   confirmationAt?: string | null;
+  reportAt?: string | null;
 }
 
 export interface Incharge {

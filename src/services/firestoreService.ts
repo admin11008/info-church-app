@@ -151,9 +151,12 @@ export async function createEvent(
     title: string;
     category: EventCategory;
     date: string;
+    time?: string | null;
     location: string;
     locationUrl?: string | null;
     description: string;
+    confirmationAt?: string | null;
+    reportAt?: string | null;
   },
   displayNameOverride?: string
 ): Promise<string> {
@@ -166,6 +169,7 @@ export async function createEvent(
     title: payload.title.trim(),
     category: payload.category,
     date: payload.date,
+    time: payload.time?.trim() || null,
     location: payload.location.trim(),
     locationUrl: payload.locationUrl?.trim() || null,
     description: payload.description.trim(),
@@ -178,6 +182,9 @@ export async function createEvent(
     shareCode,
     memberUids: [user.uid],
     subPageOnlyMemberUids: [],
+    eventPhase: 'expectation',
+    confirmationAt: payload.confirmationAt?.trim() || null,
+    reportAt: payload.reportAt?.trim() || null,
   });
   return docRef.id;
 }
@@ -191,12 +198,14 @@ export async function updateEventMetadata(
       | 'title'
       | 'category'
       | 'date'
+      | 'time'
       | 'location'
       | 'locationUrl'
       | 'description'
       | 'isArchived'
       | 'eventPhase'
       | 'confirmationAt'
+      | 'reportAt'
     >
   >,
   displayNameOverride?: string
@@ -204,6 +213,9 @@ export async function updateEventMetadata(
   const ref = doc(db, 'events', eventId);
   const clean: Record<string, unknown> = { ...payload };
   if ('locationUrl' in clean && !clean.locationUrl) clean.locationUrl = null;
+  if ('time' in clean && !clean.time) clean.time = null;
+  if ('confirmationAt' in clean && !clean.confirmationAt) clean.confirmationAt = null;
+  if ('reportAt' in clean && !clean.reportAt) clean.reportAt = null;
   await updateDoc(ref, {
     ...clean,
     updatedBy: buildUserStamp(user, displayNameOverride),
@@ -490,7 +502,7 @@ export async function updateEventPhase(
   eventId: string,
   user: User,
   eventPhase: EventPhase,
-  confirmationAt?: string | null,
+  timers?: { confirmationAt?: string | null; reportAt?: string | null },
   displayNameOverride?: string
 ) {
   const payload: Record<string, unknown> = {
@@ -498,8 +510,11 @@ export async function updateEventPhase(
     updatedBy: buildUserStamp(user, displayNameOverride),
     updatedAt: serverTimestamp(),
   };
-  if (confirmationAt !== undefined) {
-    payload.confirmationAt = confirmationAt || null;
+  if (timers && 'confirmationAt' in timers) {
+    payload.confirmationAt = timers.confirmationAt || null;
+  }
+  if (timers && 'reportAt' in timers) {
+    payload.reportAt = timers.reportAt || null;
   }
   await updateDoc(doc(db, 'events', eventId), payload);
 }

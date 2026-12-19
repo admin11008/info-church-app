@@ -67,6 +67,37 @@ export function formatEventDate(dateStr?: string): string {
   }
 }
 
+export function formatEventTime(timeStr?: string | null): string {
+  if (!timeStr) return '';
+  try {
+    const [hStr, mStr] = timeStr.split(':');
+    const h = Number(hStr);
+    const m = Number(mStr || 0);
+    if (Number.isNaN(h)) return timeStr;
+    const ampm = h >= 12 ? 'PM' : 'AM';
+    const h12 = h % 12 || 12;
+    return `${h12}:${String(m).padStart(2, '0')} ${ampm}`;
+  } catch {
+    return timeStr;
+  }
+}
+
+export function formatShortDateTime(dtStr?: string | null): string {
+  if (!dtStr) return '';
+  try {
+    const d = new Date(dtStr);
+    if (Number.isNaN(d.getTime())) return dtStr.replace('T', ' ');
+    return d.toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return dtStr.replace('T', ' ');
+  }
+}
+
 export function todayIso(): string {
   const now = new Date();
   const y = now.getFullYear();

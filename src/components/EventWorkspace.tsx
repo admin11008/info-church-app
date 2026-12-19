@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
@@ -60,7 +60,7 @@ import {
 } from '../services/firestoreService';
 import { computeGenderTotals } from '../utils/defaults';
 import { exportEventSummaryCsv } from '../utils/exportCsv';
-import { formatEventDate, formatTimestamp, getShortName } from '../utils/format';
+import { formatEventDate, formatEventTime, formatShortDateTime, formatTimestamp, getShortName } from '../utils/format';
 import { AgeGroupModal } from './AgeGroupModal';
 import { CellDrawerModal } from './CellDrawerModal';
 import { EventFormModal } from './EventFormModal';
@@ -156,6 +156,13 @@ export function EventWorkspace({
   const [subPageFilter, setSubPageFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
   const [showTimeInput, setShowTimeInput] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Tick every 15s so Confirmation & Report auto-switch timers activate live
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 15000);
+    return () => window.clearInterval(id);
+  }, []);
 
   // Modals
   const [showAgeGroupsModal, setShowAgeGroupsModal] = useState(false);
@@ -186,12 +193,18 @@ export function EventWorkspace({
   // Input (Add/Edit/Remove participants & incharges) happens ONLY inside Sub Pages!
   const canInputInCurrentView = !isMainView && !!activeSubPage;
 
-  // Effective event phase (auto-activates Confirmation when Appointed Time arrives!)
+  // Effective event phase (auto-activates Confirmation & Report when their optional timers arrive!)
   const storedPhase: EventPhase = event.eventPhase || 'expectation';
   const confirmationTimeReached =
-    !!event.confirmationAt && new Date(event.confirmationAt).getTime() <= Date.now();
+    !!event.confirmationAt && new Date(event.confirmationAt).getTime() <= nowMs;
+  const reportTimeReached =
+    !!event.reportAt && new Date(event.reportAt).getTime() <= nowMs;
   const effectivePhase: EventPhase =
-    storedPhase === 'expectation' && confirmationTimeReached ? 'confirmation' : storedPhase;
+    storedPhase === 'report' || reportTimeReached
+      ? 'report'
+      : storedPhase === 'expectation' && confirmationTimeReached
+        ? 'confirmation'
+        : storedPhase;
 
   // Combined Age Groups union for Main Page; Sub Page's own age groups when inside a Sub Page
   const sortedGroups = useMemo(() => {
@@ -522,14 +535,23 @@ export function EventWorkspace({
     }
   };
 
-  const handleSaveConfirmationTime = async (val: string) => {
+  const handleSaveTimer = async (field: 'confirmationAt' | 'reportAt', val: string) => {
     if (!isPageCreator) return;
     try {
-      await updateEventPhase(event.id, currentUser, storedPhase, val || null, displayName);
-      onToast(val ? 'Appointed confirmation time saved' : 'Time cleared');
-      setShowTimeInput(false);
+      await updateEventPhase(
+        event.id,
+        currentUser,
+        storedPhase,
+        { [field]: val || null },
+        displayName
+      );
+      onToast(
+        val
+          ? `${field === 'confirmationAt' ? 'Confirmation' : 'Report'} auto time saved`
+          : 'Auto time cleared'
+      );
     } catch {
-      onToast('Could not save time', 'error');
+      onToast('Could not save timer', 'error');
     }
   };
 
@@ -949,6 +971,7 @@ export function EventWorkspace({
                 <span className="inline-flex items-center gap-1">
                   <Calendar className="w-3 h-3 text-slate-400" />
                   {formatEventDate(event.date)}
+                  {event.time ? ` · ${formatEventTime(event.time)}` : ''}
                 </span>
                 {scopeLocation &&
                   (scopeLocationUrl ? (
@@ -990,7 +1013,7 @@ export function EventWorkspace({
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
               >
                 <Layers className="w-3.5 h-3.5 text-indigo-600" />
-                Groups ({sortedGroups.length})
+                Group / Zion ({sortedGroups.length})
               </button>
             )}
             <button
@@ -1099,33 +1122,44 @@ export function EventWorkspace({
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 text-[10.5px]">
+          <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
             {event.confirmationAt && !showTimeInput && (
               <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 px-2 py-0.5 font-medium">
                 <Clock className="w-3 h-3" />
-                Confirm time: {event.confirmationAt.replace('T', ' ')}
+                Conf: {formatShortDateTime(event.confirmationAt)}
+              </span>
+            )}
+            {event.reportAt && !showTimeInput && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-900 px-2 py-0.5 font-medium">
+                <Clock className="w-3 h-3" />
+                Report: {formatShortDateTime(event.reportAt)}
               </span>
             )}
             {isPageCreator &&
               (showTimeInput ? (
-                <div className="flex items-center gap-1">
-                  <input
-                    type="datetime-local"
-                    defaultValue={event.confirmationAt || ''}
-                    onChange={(e) => handleSaveConfirmationTime(e.target.value)}
-                    className="rounded-lg border border-amber-300 bg-white px-2 py-0.5 text-[10.5px] outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleSaveConfirmationTime('')}
-                    className="text-[10px] font-semibold text-rose-600 hover:underline cursor-pointer"
-                  >
-                    Clear
-                  </button>
+                <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 border border-slate-200 px-2.5 py-1.5">
+                  <label className="flex items-center gap-1 text-[10px] font-bold text-amber-800">
+                    Conf:
+                    <input
+                      type="datetime-local"
+                      defaultValue={event.confirmationAt || ''}
+                      onChange={(e) => handleSaveTimer('confirmationAt', e.target.value)}
+                      className="rounded-md border border-amber-300 bg-white px-1.5 py-0.5 text-[10px] outline-none"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1 text-[10px] font-bold text-emerald-800">
+                    Report:
+                    <input
+                      type="datetime-local"
+                      defaultValue={event.reportAt || ''}
+                      onChange={(e) => handleSaveTimer('reportAt', e.target.value)}
+                      className="rounded-md border border-emerald-300 bg-white px-1.5 py-0.5 text-[10px] outline-none"
+                    />
+                  </label>
                   <button
                     type="button"
                     onClick={() => setShowTimeInput(false)}
-                    className="text-[10px] font-semibold text-slate-500 hover:underline cursor-pointer"
+                    className="rounded-md bg-slate-900 text-white px-2 py-0.5 text-[10px] font-semibold cursor-pointer"
                   >
                     Done
                   </button>
@@ -1137,7 +1171,7 @@ export function EventWorkspace({
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-amber-50 text-slate-600 hover:text-amber-800 px-2 py-1 text-[10.5px] font-semibold cursor-pointer"
                 >
                   <Clock className="w-3 h-3" />
-                  {event.confirmationAt ? 'Edit Time' : 'Set Confirm Time'}
+                  {event.confirmationAt || event.reportAt ? 'Edit Timers' : 'Set Auto Timers'}
                 </button>
               ))}
           </div>
@@ -1351,7 +1385,7 @@ export function EventWorkspace({
             onChange={(e) => setGroupFilter(e.target.value)}
             className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 outline-none"
           >
-            <option value="ALL">All Groups</option>
+            <option value="ALL">All Group / Zion</option>
             {sortedGroups.map((g) => (
               <option key={g.id} value={g.id}>
                 {g.label} ({countsByGroup[g.id] || 0})
@@ -2140,7 +2174,7 @@ export function EventWorkspace({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="rounded-2xl bg-white border border-slate-200/80 shadow-sm p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="font-display text-sm font-bold text-slate-900">By Age Group</h3>
+                <h3 className="font-display text-sm font-bold text-slate-900">By Group / Zion</h3>
                 <span className="text-[11px] font-bold tabular-nums">
                   <span className="text-sky-700">M:{genderTotals.male}</span> ·{' '}
                   <span className="text-pink-700">F:{genderTotals.female}</span> ·{' '}
@@ -2214,7 +2248,7 @@ export function EventWorkspace({
       <AgeGroupModal
         key={`${showAgeGroupsModal}-${activeSubPageId || 'main'}`}
         open={showAgeGroupsModal}
-        title={activeSubPage ? `Age Groups — ${activeSubPage.title}` : 'Default Age Groups'}
+        title={activeSubPage ? `Group / Zion — ${activeSubPage.title}` : 'Default Group / Zion'}
         ageGroups={sortedGroups}
         countsByGroup={countsByGroup}
         onSave={handleSaveAgeGroups}
