@@ -646,6 +646,9 @@ export default function App() {
       <ShareEventModal
         event={shareTarget?.event || null}
         subPage={shareTarget?.subPage || null}
+        allSubPages={
+          shareTarget?.event?.id === activeEventId ? visibleSubPages : []
+        }
         onClose={() => setShareTarget(null)}
       />
 

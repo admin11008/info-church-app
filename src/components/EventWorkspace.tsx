@@ -1209,28 +1209,41 @@ export function EventWorkspace({
             const st = subPageStats[sp.id];
             const selected = activeSubPageId === sp.id;
             return (
-              <button
-                key={sp.id}
-                onClick={() => {
-                  setGroupFilter('ALL');
-                  setInchargeFilter('ALL');
-                  onSelectSubPage(sp.id);
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition cursor-pointer ${
-                  selected
-                    ? 'bg-indigo-700 text-white shadow-sm'
-                    : 'bg-indigo-50/70 text-indigo-900 hover:bg-indigo-100 border border-indigo-100'
-                }`}
-              >
-                <span>{sp.title}</span>
-                <span
-                  className={`rounded-full px-1.5 py-0 text-[10px] font-bold tabular-nums ${
-                    selected ? 'bg-white/25 text-white' : 'bg-white text-indigo-800'
+              <div key={sp.id} className="inline-flex items-center shrink-0">
+                <button
+                  onClick={() => {
+                    setGroupFilter('ALL');
+                    setInchargeFilter('ALL');
+                    onSelectSubPage(sp.id);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-l-lg px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition cursor-pointer ${
+                    selected
+                      ? 'bg-indigo-700 text-white shadow-sm'
+                      : 'bg-indigo-50/70 text-indigo-900 hover:bg-indigo-100 border border-indigo-100 border-r-0'
                   }`}
                 >
-                  {st?.expected || 0}
-                </span>
-              </button>
+                  <span>{sp.title}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0 text-[10px] font-bold tabular-nums ${
+                      selected ? 'bg-white/25 text-white' : 'bg-white text-indigo-800'
+                    }`}
+                  >
+                    {st?.expected || 0}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onShare(event, sp)}
+                  title={`Share ${sp.title} Link & QR`}
+                  className={`rounded-r-lg px-1.5 py-1 transition cursor-pointer border-l ${
+                    selected
+                      ? 'bg-indigo-800 border-indigo-600 text-indigo-100 hover:bg-indigo-900'
+                      : 'bg-indigo-50/70 border border-indigo-100 text-indigo-700 hover:bg-indigo-100'
+                  }`}
+                >
+                  <QrCode className="w-3 h-3" />
+                </button>
+              </div>
             );
           })}
 
@@ -2154,13 +2167,22 @@ export function EventWorkspace({
                           <td className="px-2.5 py-2 text-center font-semibold text-orange-800 tabular-nums">
                             {s.other}
                           </td>
-                          <td className="px-3.5 py-2 text-right">
-                            <button
-                              onClick={() => onSelectSubPage(sp.id)}
-                              className="rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer"
-                            >
-                              Open
-                            </button>
+                          <td className="px-3.5 py-2 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                onClick={() => onSelectSubPage(sp.id)}
+                                className="rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer"
+                              >
+                                Open
+                              </button>
+                              <button
+                                onClick={() => onShare(event, sp)}
+                                title={`Share ${sp.title} Link & QR`}
+                                className="p-1 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                              >
+                                <QrCode className="w-3 h-3" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
