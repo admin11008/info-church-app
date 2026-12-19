@@ -22,6 +22,20 @@
   font-variant-numeric: tabular-nums;
 }
 
+.safe-bottom {
+  padding-bottom: max(0.35rem, env(safe-area-inset-bottom));
+}
+
+.pb-app-nav {
+  padding-bottom: calc(4.75rem + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 768px) {
+  .pb-app-nav {
+    padding-bottom: 2rem;
+  }
+}
+
 /* Smooth slim scrollbars for the horizontal counting table */
 .custom-scroll::-webkit-scrollbar {
   height: 9px;

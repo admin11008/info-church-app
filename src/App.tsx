@@ -31,6 +31,7 @@ import { EventFormModal } from './components/EventFormModal';
 import { ShareEventModal } from './components/ShareEventModal';
 import { InstallAppModal } from './components/InstallAppModal';
 import { RenameModal } from './components/RenameModal';
+import { MobileBottomNav } from './components/MobileBottomNav';
 
 const PENDING_ROUTE_KEY = 'info_pending_route';
 
@@ -558,7 +559,7 @@ export default function App() {
         onSignOut={handleSignOut}
       />
 
-      <main className="flex-1 pb-8">
+      <main className="flex-1 pb-app-nav">
         {activeTab === 'admin' && isAdmin ? (
           <AdminPanel
             currentUser={user}
@@ -667,8 +668,19 @@ export default function App() {
         onClose={install.dismissPopup}
       />
 
+      <MobileBottomNav
+        activeTab={activeTab}
+        isAdmin={isAdmin}
+        isInstalled={install.isInstalled}
+        onHome={navigateDashboard}
+        onCreate={() => setShowCreateModal(true)}
+        onAdmin={navigateAdmin}
+        onRename={() => setShowRenameModal(true)}
+        onInstall={install.triggerInstall}
+      />
+
       {toast && (
-        <div className="no-print fixed bottom-4 left-1/2 -translate-x-1/2 z-[110] animate-slide-up">
+        <div className="no-print fixed bottom-20 md:bottom-5 left-1/2 -translate-x-1/2 z-[110] animate-slide-up">
           <div
             className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold shadow-xl ${
               toast.tone === 'error' ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white'
