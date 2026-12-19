@@ -1,11 +1,12 @@
-import { Download, Home, Pencil, PlusCircle, Shield } from 'lucide-react';
+import { Download, Home, Pencil, PlusCircle, Shield, Users } from 'lucide-react';
 
 interface MobileBottomNavProps {
-  activeTab: 'dashboard' | 'admin' | 'event';
+  activeTab: 'dashboard' | 'users' | 'admin' | 'event';
   isAdmin: boolean;
   isInstalled: boolean;
   onHome: () => void;
   onCreate: () => void;
+  onUsers: () => void;
   onAdmin: () => void;
   onRename: () => void;
   onInstall: () => void;
@@ -17,6 +18,7 @@ export function MobileBottomNav({
   isInstalled,
   onHome,
   onCreate,
+  onUsers,
   onAdmin,
   onRename,
   onInstall,
@@ -48,15 +50,26 @@ export function MobileBottomNav({
         </button>
 
         {isAdmin && (
-          <button
-            onClick={onAdmin}
-            className={`flex-1 flex flex-col items-center gap-0.5 py-1 rounded-xl active:scale-95 transition cursor-pointer ${
-              activeTab === 'admin' ? 'text-amber-700' : 'text-slate-500'
-            }`}
-          >
-            <Shield className="w-5 h-5" />
-            <span className="text-[10px] font-bold">Admin</span>
-          </button>
+          <>
+            <button
+              onClick={onUsers}
+              className={`flex-1 flex flex-col items-center gap-0.5 py-1 rounded-xl active:scale-95 transition cursor-pointer ${
+                activeTab === 'users' ? 'text-indigo-700' : 'text-slate-500'
+              }`}
+            >
+              <Users className="w-5 h-5" />
+              <span className="text-[10px] font-bold">Users</span>
+            </button>
+            <button
+              onClick={onAdmin}
+              className={`flex-1 flex flex-col items-center gap-0.5 py-1 rounded-xl active:scale-95 transition cursor-pointer ${
+                activeTab === 'admin' ? 'text-amber-700' : 'text-slate-500'
+              }`}
+            >
+              <Shield className="w-5 h-5" />
+              <span className="text-[10px] font-bold">Admin</span>
+            </button>
+          </>
         )}
 
         <button

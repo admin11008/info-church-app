@@ -27,6 +27,7 @@ import { Navbar } from './components/Navbar';
 import { Dashboard } from './components/Dashboard';
 import { EventWorkspace, type SubPageData } from './components/EventWorkspace';
 import { AdminPanel } from './components/AdminPanel';
+import { UserPagesView } from './components/UserPagesView';
 import { EventFormModal } from './components/EventFormModal';
 import { ShareEventModal } from './components/ShareEventModal';
 import { InstallAppModal } from './components/InstallAppModal';
@@ -36,12 +37,13 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 const PENDING_ROUTE_KEY = 'info_pending_route';
 
 function readRouteFromLocation(): {
-  tab: 'dashboard' | 'admin' | 'event';
+  tab: 'dashboard' | 'users' | 'admin' | 'event';
   eventId: string | null;
   subPageId: string | null;
 } {
   const path = window.location.pathname;
   if (path === '/admin') return { tab: 'admin', eventId: null, subPageId: null };
+  if (path === '/users') return { tab: 'users', eventId: null, subPageId: null };
   const subMatch = path.match(/^\/event\/([^/?#]+)\/sub\/([^/?#]+)/);
   if (subMatch) {
     return {
@@ -76,7 +78,7 @@ export default function App() {
 
   // Navigation
   const initialRoute = useMemo(() => readRouteFromLocation(), []);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'admin' | 'event'>(initialRoute.tab);
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'admin' | 'event'>(initialRoute.tab);
   const [activeEventId, setActiveEventId] = useState<string | null>(initialRoute.eventId);
   const [activeSubPageId, setActiveSubPageId] = useState<string | null>(initialRoute.subPageId);
 
@@ -137,6 +139,14 @@ export default function App() {
     setSubPages([]);
     setEventLoadError('');
     setActiveTab('dashboard');
+  }, []);
+
+  const navigateUsers = useCallback(() => {
+    window.history.pushState({}, '', '/users');
+    setActiveEventId(null);
+    setActiveSubPageId(null);
+    setActiveEvent(null);
+    setActiveTab('users');
   }, []);
 
   const navigateAdmin = useCallback(() => {
@@ -551,6 +561,7 @@ export default function App() {
         activeTab={activeTab}
         isInstalled={install.isInstalled}
         onNavigateDashboard={navigateDashboard}
+        onNavigateUsers={navigateUsers}
         onNavigateAdmin={navigateAdmin}
         onRename={() => setShowRenameModal(true)}
         onInstall={install.triggerInstall}
@@ -558,7 +569,15 @@ export default function App() {
       />
 
       <main className="flex-1 pb-app-nav">
-        {activeTab === 'admin' && isAdmin ? (
+        {activeTab === 'users' && isAdmin ? (
+          <UserPagesView
+            currentUser={user}
+            events={adminEvents}
+            onOpenEvent={(id) => navigateEvent(id)}
+            onShareEvent={(ev) => setShareTarget({ event: ev })}
+            onToast={showToast}
+          />
+        ) : activeTab === 'admin' && isAdmin ? (
           <AdminPanel
             currentUser={user}
             users={adminUsers}
@@ -672,6 +691,7 @@ export default function App() {
         isInstalled={install.isInstalled}
         onHome={navigateDashboard}
         onCreate={() => setShowCreateModal(true)}
+        onUsers={navigateUsers}
         onAdmin={navigateAdmin}
         onRename={() => setShowRenameModal(true)}
         onInstall={install.triggerInstall}

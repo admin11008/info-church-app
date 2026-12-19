@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Download, Home, LogOut, Pencil, Shield, ChevronDown } from 'lucide-react';
+import { Download, Home, LogOut, Pencil, Shield, Users, ChevronDown } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { getInitials } from '../utils/format';
 
@@ -7,9 +7,10 @@ interface NavbarProps {
   user: User;
   displayName: string;
   isAdmin: boolean;
-  activeTab: 'dashboard' | 'admin' | 'event';
+  activeTab: 'dashboard' | 'users' | 'admin' | 'event';
   isInstalled: boolean;
   onNavigateDashboard: () => void;
+  onNavigateUsers: () => void;
   onNavigateAdmin: () => void;
   onRename: () => void;
   onInstall: () => void;
@@ -23,6 +24,7 @@ export function Navbar({
   activeTab,
   isInstalled,
   onNavigateDashboard,
+  onNavigateUsers,
   onNavigateAdmin,
   onRename,
   onInstall,
@@ -74,17 +76,30 @@ export function Navbar({
             </button>
 
             {isAdmin && (
-              <button
-                onClick={onNavigateAdmin}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                  activeTab === 'admin'
-                    ? 'bg-amber-50 text-amber-800 border border-amber-200/80'
-                    : 'text-slate-600 hover:bg-amber-50/70 hover:text-amber-800'
-                }`}
-              >
-                <Shield className="w-3.5 h-3.5" />
-                <span>Admin</span>
-              </button>
+              <>
+                <button
+                  onClick={onNavigateUsers}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    activeTab === 'users'
+                      ? 'bg-indigo-50 text-indigo-800 border border-indigo-200/80'
+                      : 'text-slate-600 hover:bg-indigo-50/70 hover:text-indigo-800'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>Users</span>
+                </button>
+                <button
+                  onClick={onNavigateAdmin}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    activeTab === 'admin'
+                      ? 'bg-amber-50 text-amber-800 border border-amber-200/80'
+                      : 'text-slate-600 hover:bg-amber-50/70 hover:text-amber-800'
+                  }`}
+                >
+                  <Shield className="w-3.5 h-3.5" />
+                  <span>Admin</span>
+                </button>
+              </>
             )}
           </nav>
         </div>
