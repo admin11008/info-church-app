@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Archive,
   ArrowLeft,
   BarChart3,
   Calendar,
@@ -762,7 +761,7 @@ export function EventWorkspace({
     if (!isPageCreator) return;
     if (
       !window.confirm(
-        `Move sub page "${sp.title}" to Archive? You can restore it within 30 days (Admin keeps it permanently).`
+        `Delete sub page "${sp.title}"? You can restore it within 30 days (Admin keeps it permanently).`
       )
     ) {
       return;
@@ -770,9 +769,9 @@ export function EventWorkspace({
     try {
       await softDeleteSubPage(event.id, sp.id, currentUser, true, displayName);
       if (activeSubPageId === sp.id) onSelectSubPage(null);
-      onToast('Sub page moved to Archive (30 days)');
+      onToast('Sub page deleted (restorable for 30 days)');
     } catch {
-      onToast('Could not archive sub page', 'error');
+      onToast('Could not delete sub page', 'error');
     }
   };
 
@@ -808,36 +807,21 @@ export function EventWorkspace({
     [subPages, isAdmin]
   );
 
-  const handleArchiveToggle = async () => {
-    if (!isPageCreator) return;
-    try {
-      await updateEventMetadata(
-        event.id,
-        currentUser,
-        { isArchived: !event.isArchived },
-        displayName
-      );
-      onToast(event.isArchived ? 'Event restored' : 'Event archived');
-    } catch {
-      onToast('Could not update event', 'error');
-    }
-  };
-
   const handleDeleteEvent = async () => {
     if (!isPageCreator) return;
     if (
       !window.confirm(
-        `Move "${event.title}" to Archive? You can restore it within 30 days (Admin keeps it permanently).`
+        `Delete "${event.title}"? You can restore it within 30 days (Admin keeps it permanently).`
       )
     ) {
       return;
     }
     try {
       await softDeleteEvent(event.id, currentUser, true, displayName);
-      onToast('Moved to Archive (30 days)');
+      onToast('Deleted (restorable for 30 days)');
       onBack();
     } catch {
-      onToast('Could not move event to Archive', 'error');
+      onToast('Could not delete event', 'error');
     }
   };
 
@@ -1114,13 +1098,6 @@ export function EventWorkspace({
                   <Pencil className="w-3.5 h-3.5" />
                 </button>
                 <button
-                  onClick={handleArchiveToggle}
-                  className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-amber-50 text-slate-600 hover:text-amber-700 cursor-pointer"
-                  title={event.isArchived ? 'Unarchive' : 'Archive'}
-                >
-                  <Archive className="w-3.5 h-3.5" />
-                </button>
-                <button
                   onClick={handleDeleteEvent}
                   className="p-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 cursor-pointer"
                   title="Delete event"
@@ -1350,7 +1327,7 @@ export function EventWorkspace({
               }`}
             >
               <Trash2 className="w-3 h-3" />
-              Archive ({deletedSubPages.length})
+              Deleted ({deletedSubPages.length})
             </button>
           )}
         </div>

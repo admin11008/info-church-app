@@ -11,7 +11,6 @@ import {
   Shield,
   Trash2,
   Users,
-  Archive,
 } from 'lucide-react';
 import type { ChurchEvent } from '../types';
 import {
@@ -49,7 +48,6 @@ export function Dashboard({
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [joinInput, setJoinInput] = useState('');
-  const [showArchived, setShowArchived] = useState(false);
   const [showTrash, setShowTrash] = useState(false);
 
   const q = search.trim().toLowerCase();
@@ -65,7 +63,6 @@ export function Dashboard({
   const filtered = (showTrash ? trashEvents : events)
     .filter((ev) => {
       if (!showTrash && ev.isDeleted) return false;
-      if (!showTrash && !showArchived && ev.isArchived) return false;
       if (categoryFilter !== 'ALL' && ev.category !== categoryFilter) return false;
       if (!q) return true;
       return (
@@ -153,7 +150,7 @@ export function Dashboard({
                 : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
             }`}
           >
-            All ({events.filter((e) => !e.isDeleted && (showArchived || !e.isArchived)).length})
+            All ({events.filter((e) => !e.isDeleted).length})
           </button>
           {categories.map((cat) => (
             <button
@@ -182,23 +179,8 @@ export function Dashboard({
             />
           </div>
           <button
-            onClick={() => {
-              setShowTrash(false);
-              setShowArchived((v) => !v);
-            }}
-            title="Toggle archived pages"
-            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition cursor-pointer shrink-0 ${
-              showArchived && !showTrash
-                ? 'bg-amber-50 border-amber-200 text-amber-800'
-                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <Archive className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Archived</span>
-          </button>
-          <button
             onClick={() => setShowTrash((v) => !v)}
-            title={isAdmin ? 'Archive / Trash (No Limit for Admin)' : 'Deleted Archive (30 days)'}
+            title={isAdmin ? 'Deleted (No Limit for Admin)' : 'Deleted (Restore within 30 days)'}
             className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition cursor-pointer shrink-0 ${
               showTrash
                 ? 'bg-rose-50 border-rose-300 text-rose-700'
@@ -207,7 +189,7 @@ export function Dashboard({
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">
-              Trash{trashEvents.length > 0 ? ` (${trashEvents.length})` : ''}
+              Deleted{trashEvents.length > 0 ? ` (${trashEvents.length})` : ''}
             </span>
           </button>
         </div>
@@ -275,11 +257,6 @@ export function Dashboard({
                           {archiveInfo.isExpired
                             ? 'Expired (>30d · Admin)'
                             : `Deleted · ${archiveInfo.daysLeft}d left`}
-                        </span>
-                      )}
-                      {!ev.isDeleted && ev.isArchived && (
-                        <span className="rounded-full bg-amber-100 text-amber-800 px-1.5 py-0.5 text-[9.5px] font-bold">
-                          Archived
                         </span>
                       )}
                       {!ev.isDeleted && (isCreator ? (

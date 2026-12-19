@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpDown,
-  ArchiveRestore,
   Calendar,
   ExternalLink,
   Filter,
@@ -67,7 +66,6 @@ export function AdminPanel({
   const [userStatusFilter, setUserStatusFilter] = useState<'all' | 'active' | 'removed'>('all');
   const [userProviderFilter, setUserProviderFilter] = useState<'all' | 'google' | 'password'>('all');
   const [eventCatFilter, setEventCatFilter] = useState<string>('ALL');
-  const [eventArchFilter, setEventArchFilter] = useState<'all' | 'active' | 'archived'>('all');
   const [archiveTypeFilter, setArchiveTypeFilter] = useState<'all' | 'pages' | 'users'>('all');
   const [archiveExpiryFilter, setArchiveExpiryFilter] = useState<'all' | 'within30' | 'expired'>('all');
 
@@ -113,8 +111,6 @@ export function AdminPanel({
   const filteredEvents = useMemo(() => {
     const list = activeEvents.filter((ev) => {
       if (eventCatFilter !== 'ALL' && ev.category !== eventCatFilter) return false;
-      if (eventArchFilter === 'active' && ev.isArchived) return false;
-      if (eventArchFilter === 'archived' && !ev.isArchived) return false;
       if (!q) return true;
       return (
         ev.title?.toLowerCase().includes(q) ||
@@ -131,7 +127,7 @@ export function AdminPanel({
       if (eventSort === 'date_asc') return (a.date || '').localeCompare(b.date || '');
       return (b.updatedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || 0);
     });
-  }, [activeEvents, eventCatFilter, eventArchFilter, q, eventSort]);
+  }, [activeEvents, eventCatFilter, q, eventSort]);
 
   const filteredDeletedEvents = useMemo(() => {
     if (archiveTypeFilter === 'users') return [];
@@ -204,12 +200,12 @@ export function AdminPanel({
   };
 
   const handleSoftDeleteEvent = async (ev: ChurchEvent) => {
-    if (!window.confirm(`Move "${ev.title}" to Archive? Admin keeps it forever.`)) return;
+    if (!window.confirm(`Delete "${ev.title}"? Admin keeps it forever with Restore.`)) return;
     try {
       await softDeleteEvent(ev.id, currentUser, true);
-      onToast('Moved to Archive');
+      onToast('Moved to Deleted');
     } catch {
-      onToast('Could not archive event', 'error');
+      onToast('Could not delete event', 'error');
     }
   };
 
@@ -307,8 +303,8 @@ export function AdminPanel({
               tab === 'archive' ? 'bg-rose-700 text-white' : 'text-rose-700 hover:bg-rose-50'
             }`}
           >
-            <ArchiveRestore className="w-3.5 h-3.5" />
-            Archive ({deletedEvents.length + removedUsers.length})
+            <Trash2 className="w-3.5 h-3.5" />
+            Deleted ({deletedEvents.length + removedUsers.length})
           </button>
         </div>
       </div>
@@ -376,15 +372,6 @@ export function AdminPanel({
                 {eventCategories.map((c) => (
                   <option key={c} value={c}>{c}</option>
                 ))}
-              </select>
-              <select
-                value={eventArchFilter}
-                onChange={(e) => setEventArchFilter(e.target.value as 'all' | 'active' | 'archived')}
-                className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-[11px] font-semibold text-slate-700 outline-none"
-              >
-                <option value="all">All Pages</option>
-                <option value="active">Active Only</option>
-                <option value="archived">Archived</option>
               </select>
               <select
                 value={eventSort}
@@ -655,11 +642,11 @@ export function AdminPanel({
         )
       )}
 
-      {/* ================= ARCHIVE / DELETED (NO LIMIT) ================= */}
+      {/* ================= DELETED (NO LIMIT) ================= */}
       {tab === 'archive' && (
         <div className="space-y-3">
           <div className="rounded-2xl bg-slate-900 text-white px-4 py-2.5 text-[11px]">
-            <strong className="text-amber-300">Admin Unlimited Archive:</strong> Users see deleted items for 30 days. Admin retains <strong>everything forever</strong> with Restore &amp; Permanent Delete.
+            <strong className="text-amber-300">Admin Unlimited Deleted Bin:</strong> Users can restore deleted items for 30 days. Admin retains <strong>everything forever</strong> with Restore &amp; Permanent Delete.
           </div>
 
           {filteredDeletedEvents.length === 0 && filteredRemovedUsers.length === 0 ? (
