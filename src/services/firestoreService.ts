@@ -230,7 +230,7 @@ export async function updateEventAgeGroups(
 export async function joinEventAsMember(
   eventId: string,
   user: User,
-  displayNameOverride?: string
+  _displayNameOverride?: string
 ) {
   const ref = doc(db, 'events', eventId);
   await updateDoc(ref, {
@@ -239,7 +239,7 @@ export async function joinEventAsMember(
   await updateDoc(doc(db, 'users', user.uid), {
     joinedEventIds: arrayUnion(eventId),
   }).catch(() => {});
-  await ensureAutoIncharge(eventId, user, displayNameOverride, null);
+  // Input happens inside subpages; auto-incharge is created when joining a subpage.
 }
 
 export async function joinSubPageAsMember(
