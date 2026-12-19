@@ -237,17 +237,18 @@ export function EventWorkspace({
   );
 
   const countsByIncharge = useMemo(() => {
-    const counts: Record<string, { total: number; male: number; female: number }> = {};
+    const counts: Record<string, { total: number; male: number; female: number; children: number }> = {};
     const validGroupMap = new Map(sortedGroups.map((g) => [g.id, g]));
-    for (const inc of incharges) counts[inc.id] = { total: 0, male: 0, female: 0 };
+    for (const inc of incharges) counts[inc.id] = { total: 0, male: 0, female: 0, children: 0 };
     for (const p of activeParticipants) {
       const grp = validGroupMap.get(p.ageGroupId);
       if (!grp) continue;
-      if (!counts[p.inchargeId]) counts[p.inchargeId] = { total: 0, male: 0, female: 0 };
+      if (!counts[p.inchargeId]) counts[p.inchargeId] = { total: 0, male: 0, female: 0, children: 0 };
       const single = computeGenderTotals([grp], { [grp.id]: 1 });
       counts[p.inchargeId].total += 1;
       counts[p.inchargeId].male += single.male;
       counts[p.inchargeId].female += single.female;
+      counts[p.inchargeId].children += single.other;
     }
     return counts;
   }, [incharges, sortedGroups, activeParticipants]);
@@ -1069,10 +1070,10 @@ export function EventWorkspace({
           )}
         </div>
 
-        {/* Compact KPI Strip: 3 Status Totals + Male/Female Totals */}
-        <div className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-7 gap-2">
+        {/* Compact KPI Strip: 3 Status Totals + Male / Female / Children Totals */}
+        <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5 sm:gap-2">
           <div className="rounded-xl bg-gradient-to-br from-[#0f235c] to-[#1e3a8a] text-white px-2.5 py-2">
-            <p className="text-[9px] font-semibold uppercase tracking-wide text-blue-200">
+            <p className="text-[8.5px] sm:text-[9px] font-semibold uppercase tracking-wide text-blue-200 truncate">
               Expected
             </p>
             <p className="font-display text-lg sm:text-xl font-extrabold tabular-nums leading-tight">
@@ -1080,7 +1081,7 @@ export function EventWorkspace({
             </p>
           </div>
           <div className="rounded-xl bg-amber-50 border border-amber-200/80 px-2.5 py-2">
-            <p className="text-[9px] font-bold uppercase tracking-wide text-amber-800">
+            <p className="text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wide text-amber-800 truncate">
               Confirmed
             </p>
             <p className="font-display text-lg sm:text-xl font-extrabold text-amber-900 tabular-nums leading-tight">
@@ -1088,7 +1089,7 @@ export function EventWorkspace({
             </p>
           </div>
           <div className="rounded-xl bg-emerald-50 border border-emerald-200/80 px-2.5 py-2">
-            <p className="text-[9px] font-bold uppercase tracking-wide text-emerald-700">
+            <p className="text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wide text-emerald-700 truncate">
               Attend ✓
             </p>
             <p className="font-display text-lg sm:text-xl font-extrabold text-emerald-800 tabular-nums leading-tight">
@@ -1096,7 +1097,7 @@ export function EventWorkspace({
             </p>
           </div>
           <div className="rounded-xl bg-rose-50 border border-rose-200/80 px-2.5 py-2">
-            <p className="text-[9px] font-bold uppercase tracking-wide text-rose-700">
+            <p className="text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wide text-rose-700 truncate">
               Absent ✕
             </p>
             <p className="font-display text-lg sm:text-xl font-extrabold text-rose-700 tabular-nums leading-tight">
@@ -1104,26 +1105,38 @@ export function EventWorkspace({
             </p>
           </div>
           <div className="rounded-xl bg-sky-50 border border-sky-200/80 px-2.5 py-2">
-            <p className="text-[9px] font-bold uppercase tracking-wide text-sky-700">Male</p>
+            <p className="text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wide text-sky-700 truncate">
+              Male
+            </p>
             <p className="font-display text-lg sm:text-xl font-extrabold text-sky-900 tabular-nums leading-tight">
               {kpiTotals.male}
             </p>
           </div>
           <div className="rounded-xl bg-pink-50 border border-pink-200/80 px-2.5 py-2">
-            <p className="text-[9px] font-bold uppercase tracking-wide text-pink-700">Female</p>
+            <p className="text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wide text-pink-700 truncate">
+              Female
+            </p>
             <p className="font-display text-lg sm:text-xl font-extrabold text-pink-900 tabular-nums leading-tight">
               {kpiTotals.female}
             </p>
           </div>
+          <div className="rounded-xl bg-orange-50 border border-orange-200/80 px-2.5 py-2">
+            <p className="text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wide text-orange-700 truncate">
+              Children
+            </p>
+            <p className="font-display text-lg sm:text-xl font-extrabold text-orange-900 tabular-nums leading-tight">
+              {kpiTotals.other}
+            </p>
+          </div>
           <button
             onClick={() => setStatusFilter((v) => (v === 'removed' ? 'active' : 'removed'))}
-            className={`hidden lg:block text-left rounded-xl border px-2.5 py-2 transition cursor-pointer ${
+            className={`text-left rounded-xl border px-2.5 py-2 transition cursor-pointer ${
               statusFilter === 'removed'
                 ? 'bg-rose-100 border-rose-300'
                 : 'bg-slate-50 border-slate-200/80 hover:border-rose-200'
             }`}
           >
-            <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-500">
+            <p className="text-[8.5px] sm:text-[9px] font-semibold uppercase tracking-wide text-slate-500 truncate">
               Removed
             </p>
             <p className="font-display text-lg sm:text-xl font-extrabold text-slate-700 tabular-nums leading-tight">
@@ -1159,6 +1172,7 @@ export function EventWorkspace({
                   <th className="px-2.5 py-2 text-center text-rose-600">Absent ✕</th>
                   <th className="px-2.5 py-2 text-center text-sky-700">Male</th>
                   <th className="px-2.5 py-2 text-center text-pink-700">Female</th>
+                  <th className="px-2.5 py-2 text-center text-orange-700">Children</th>
                   <th className="px-3.5 py-2 text-right">Open</th>
                 </tr>
               </thead>
@@ -1171,6 +1185,7 @@ export function EventWorkspace({
                     absent: 0,
                     male: 0,
                     female: 0,
+                    other: 0,
                   };
                   return (
                     <tr key={sp.id} className="hover:bg-blue-50/30">
@@ -1199,6 +1214,9 @@ export function EventWorkspace({
                       </td>
                       <td className="px-2.5 py-2 text-center font-semibold text-pink-800 tabular-nums">
                         {s.female}
+                      </td>
+                      <td className="px-2.5 py-2 text-center font-semibold text-orange-800 tabular-nums">
+                        {s.other}
                       </td>
                       <td className="px-3.5 py-2 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
@@ -1243,6 +1261,9 @@ export function EventWorkspace({
                   </td>
                   <td className="px-2.5 py-2 text-center text-pink-300 tabular-nums">
                     {combinedRollup.female}
+                  </td>
+                  <td className="px-2.5 py-2 text-center text-orange-300 tabular-nums">
+                    {combinedRollup.other}
                   </td>
                   <td />
                 </tr>
@@ -1409,7 +1430,7 @@ export function EventWorkspace({
                     <th className="sticky top-0 sm:right-0 z-30 min-w-[82px] bg-blue-50 text-blue-950 px-2.5 py-2 text-center text-[10.5px] font-extrabold uppercase tracking-wider border-b border-blue-200 sticky-col-right-shadow">
                       Total
                       <span className="block text-[9px] font-semibold normal-case text-blue-700/80">
-                        M / F
+                        M / F / C
                       </span>
                     </th>
                   </tr>
@@ -1417,7 +1438,12 @@ export function EventWorkspace({
 
                 <tbody>
                   {filteredIncharges.map((inc) => {
-                    const rowStat = countsByIncharge[inc.id] || { total: 0, male: 0, female: 0 };
+                    const rowStat = countsByIncharge[inc.id] || {
+                      total: 0,
+                      male: 0,
+                      female: 0,
+                      children: 0,
+                    };
                     return (
                       <tr
                         key={inc.id}
@@ -1652,7 +1678,8 @@ export function EventWorkspace({
                           </span>
                           <span className="block text-[9px] font-semibold text-slate-600 tabular-nums mt-0.5">
                             <span className="text-sky-700">{rowStat.male}</span>/
-                            <span className="text-pink-700">{rowStat.female}</span>
+                            <span className="text-pink-700">{rowStat.female}</span>/
+                            <span className="text-orange-700">{rowStat.children}</span>
                           </span>
                         </td>
                       </tr>
@@ -1665,7 +1692,7 @@ export function EventWorkspace({
                     <td className="sticky bottom-0 left-0 z-30 bg-[#0f235c] text-white px-3 py-2 text-[10px] font-extrabold uppercase tracking-wider sticky-col-shadow">
                       Total
                       <span className="block text-[8.5px] font-semibold normal-case text-blue-200">
-                        M:{genderTotals.male} F:{genderTotals.female}
+                        M:{genderTotals.male} F:{genderTotals.female} C:{genderTotals.other}
                       </span>
                     </td>
                     {visibleGroups.map((g) => (
@@ -1818,7 +1845,7 @@ export function EventWorkspace({
       {viewMode === 'grid' && (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
           {filteredIncharges.map((inc) => {
-            const st = countsByIncharge[inc.id] || { total: 0, male: 0, female: 0 };
+            const st = countsByIncharge[inc.id] || { total: 0, male: 0, female: 0, children: 0 };
             return (
               <div
                 key={inc.id}
@@ -1837,7 +1864,8 @@ export function EventWorkspace({
                     </h3>
                     <p className="text-[10.5px] text-slate-500">
                       M: <strong className="text-sky-700">{st.male}</strong> · F:{' '}
-                      <strong className="text-pink-700">{st.female}</strong>
+                      <strong className="text-pink-700">{st.female}</strong> · C:{' '}
+                      <strong className="text-orange-700">{st.children}</strong>
                     </p>
                   </div>
                   <span className="rounded-xl bg-blue-900 text-white px-2.5 py-1 text-sm font-extrabold tabular-nums">
@@ -1883,6 +1911,7 @@ export function EventWorkspace({
               <span className="text-[11px] font-bold tabular-nums">
                 <span className="text-sky-700">M:{genderTotals.male}</span> ·{' '}
                 <span className="text-pink-700">F:{genderTotals.female}</span> ·{' '}
+                <span className="text-orange-700">C:{genderTotals.other}</span> ·{' '}
                 <span className="text-slate-900">T:{grandTotal}</span>
               </span>
             </div>
