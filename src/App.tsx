@@ -319,16 +319,23 @@ export default function App() {
           evData.memberUids?.includes(user.uid) ||
           isAdminEmail(user.email);
 
-        if (activeSubPageId) {
-          joinSubPageAsMember(
-            activeEventId,
-            activeSubPageId,
-            user,
-            alreadyFullMember,
-            displayName
-          ).catch(() => {});
-        } else {
-          joinEventAsMember(activeEventId, user, displayName).catch(() => {});
+        const isViewingAsAdmin =
+          isAdminEmail(user.email) &&
+          evData.createdBy?.uid !== user.uid &&
+          !isAdminEmail(evData.createdBy?.email);
+
+        if (!isViewingAsAdmin) {
+          if (activeSubPageId) {
+            joinSubPageAsMember(
+              activeEventId,
+              activeSubPageId,
+              user,
+              alreadyFullMember,
+              displayName
+            ).catch(() => {});
+          } else {
+            joinEventAsMember(activeEventId, user, displayName).catch(() => {});
+          }
         }
       })
       .catch(() => {});
@@ -543,6 +550,8 @@ export default function App() {
 
   const displayedEvents = Array.from(
     new Map([...memberEvents, ...subOnlyEvents].map((e) => [e.id, e])).values()
+  ).filter(
+    (ev) => !isAdmin || ev.createdBy?.uid === user.uid || isAdminEmail(ev.createdBy?.email)
   );
 
   const scopeIncharges = activeSubPageId
