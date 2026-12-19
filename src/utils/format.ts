@@ -132,6 +132,25 @@ export function parseShareRoute(raw: string): { eventId: string; subPageId: stri
   return cleaned ? { eventId: cleaned, subPageId: null } : null;
 }
 
+export const ARCHIVE_RETENTION_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function getArchiveDaysLeft(ts?: Timestamp | null): {
+  daysLeft: number;
+  isExpired: boolean;
+  ageDays: number;
+} {
+  if (!ts) return { daysLeft: ARCHIVE_RETENTION_DAYS, isExpired: false, ageDays: 0 };
+  try {
+    const ms = typeof ts.toDate === 'function' ? ts.toDate().getTime() : new Date(ts as unknown as string).getTime();
+    const ageDays = Math.max(0, Math.floor((Date.now() - ms) / DAY_MS));
+    const daysLeft = ARCHIVE_RETENTION_DAYS - ageDays;
+    return { daysLeft: Math.max(0, daysLeft), isExpired: ageDays >= ARCHIVE_RETENTION_DAYS, ageDays };
+  } catch {
+    return { daysLeft: ARCHIVE_RETENTION_DAYS, isExpired: false, ageDays: 0 };
+  }
+}
+
 export function buildMapsSearchUrl(location: string): string {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location)}`;
 }

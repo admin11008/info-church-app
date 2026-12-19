@@ -309,6 +309,22 @@ export async function ensureAutoIncharge(
   }
 }
 
+export async function softDeleteEvent(
+  eventId: string,
+  user: User,
+  deleted: boolean,
+  displayNameOverride?: string
+) {
+  const stamp = buildUserStamp(user, displayNameOverride);
+  await updateDoc(doc(db, 'events', eventId), {
+    isDeleted: deleted,
+    deletedAt: deleted ? serverTimestamp() : null,
+    deletedBy: deleted ? stamp : null,
+    updatedBy: stamp,
+    updatedAt: serverTimestamp(),
+  });
+}
+
 export async function deleteEventPermanently(eventId: string) {
   await deleteDoc(doc(db, 'events', eventId));
 }
@@ -366,6 +382,23 @@ export async function updateSubPageMetadata(
   await updateDoc(doc(db, 'events', eventId, 'subpages', subPageId), {
     ...clean,
     updatedBy: buildUserStamp(user, displayNameOverride),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function softDeleteSubPage(
+  eventId: string,
+  subPageId: string,
+  user: User,
+  deleted: boolean,
+  displayNameOverride?: string
+) {
+  const stamp = buildUserStamp(user, displayNameOverride);
+  await updateDoc(doc(db, 'events', eventId, 'subpages', subPageId), {
+    isDeleted: deleted,
+    deletedAt: deleted ? serverTimestamp() : null,
+    deletedBy: deleted ? stamp : null,
+    updatedBy: stamp,
     updatedAt: serverTimestamp(),
   });
 }

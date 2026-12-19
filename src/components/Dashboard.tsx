@@ -6,13 +6,22 @@ import {
   MapPin,
   Plus,
   QrCode,
+  RotateCcw,
   Search,
   Shield,
+  Trash2,
   Users,
   Archive,
 } from 'lucide-react';
 import type { ChurchEvent } from '../types';
-import { formatEventDate, formatEventTime, formatTimestamp, getShortName, parseShareRoute } from '../utils/format';
+import {
+  formatEventDate,
+  formatEventTime,
+  formatTimestamp,
+  getArchiveDaysLeft,
+  getShortName,
+  parseShareRoute,
+} from '../utils/format';
 
 interface DashboardProps {
   events: ChurchEvent[];
@@ -22,6 +31,7 @@ interface DashboardProps {
   onCreateEvent: () => void;
   onOpenEvent: (eventId: string, subPageId?: string | null) => void;
   onShareEvent: (event: ChurchEvent) => void;
+  onRestoreEvent: (event: ChurchEvent) => void;
   onOpenAdmin: () => void;
 }
 
@@ -33,18 +43,29 @@ export function Dashboard({
   onCreateEvent,
   onOpenEvent,
   onShareEvent,
+  onRestoreEvent,
   onOpenAdmin,
 }: DashboardProps) {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [joinInput, setJoinInput] = useState('');
   const [showArchived, setShowArchived] = useState(false);
+  const [showTrash, setShowTrash] = useState(false);
 
   const q = search.trim().toLowerCase();
 
-  const filtered = events
+  // Deleted events visible in Archive/Trash: 30-day limit for normal users, NO limit for Admin
+  const trashEvents = events.filter((ev) => {
+    if (!ev.isDeleted) return false;
+    if (isAdmin) return true;
+    const { isExpired } = getArchiveDaysLeft(ev.deletedAt);
+    return !isExpired && ev.createdBy?.uid === currentUid;
+  });
+
+  const filtered = (showTrash ? trashEvents : events)
     .filter((ev) => {
-      if (!showArchived && ev.isArchived) return false;
+      if (!showTrash && ev.isDeleted) return false;
+      if (!showTrash && !showArchived && ev.isArchived) return false;
       if (categoryFilter !== 'ALL' && ev.category !== categoryFilter) return false;
       if (!q) return true;
       return (
@@ -132,7 +153,7 @@ export function Dashboard({
                 : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
             }`}
           >
-            All ({events.filter((e) => showArchived || !e.isArchived).length})
+            All ({events.filter((e) => !e.isDeleted && (showArchived || !e.isArchived)).length})
           </button>
           {categories.map((cat) => (
             <button
@@ -161,16 +182,33 @@ export function Dashboard({
             />
           </div>
           <button
-            onClick={() => setShowArchived((v) => !v)}
+            onClick={() => {
+              setShowTrash(false);
+              setShowArchived((v) => !v);
+            }}
             title="Toggle archived pages"
             className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition cursor-pointer shrink-0 ${
-              showArchived
+              showArchived && !showTrash
                 ? 'bg-amber-50 border-amber-200 text-amber-800'
                 : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
             }`}
           >
             <Archive className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Archived</span>
+          </button>
+          <button
+            onClick={() => setShowTrash((v) => !v)}
+            title={isAdmin ? 'Archive / Trash (No Limit for Admin)' : 'Deleted Archive (30 days)'}
+            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition cursor-pointer shrink-0 ${
+              showTrash
+                ? 'bg-rose-50 border-rose-300 text-rose-700'
+                : 'bg-white border-slate-200 text-slate-600 hover:bg-rose-50/70 hover:text-rose-700'
+            }`}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">
+              Trash{trashEvents.length > 0 ? ` (${trashEvents.length})` : ''}
+            </span>
           </button>
         </div>
       </div>
@@ -208,12 +246,17 @@ export function Dashboard({
               !isAdmin &&
               !ev.memberUids?.includes(currentUid) &&
               ev.subPageOnlyMemberUids?.includes(currentUid);
+            const archiveInfo = ev.isDeleted ? getArchiveDaysLeft(ev.deletedAt) : null;
 
             return (
               <div
                 key={ev.id}
                 onClick={() => onOpenEvent(ev.id)}
-                className="group rounded-2xl bg-white border border-slate-200/80 shadow-sm hover:shadow-md hover:border-blue-300 transition p-4 flex flex-col justify-between gap-3 cursor-pointer"
+                className={`group rounded-2xl border shadow-sm hover:shadow-md transition p-4 flex flex-col justify-between gap-3 cursor-pointer ${
+                  ev.isDeleted
+                    ? 'bg-rose-50/40 border-rose-200 hover:border-rose-300'
+                    : 'bg-white border-slate-200/80 hover:border-blue-300'
+                }`}
               >
                 <div>
                   <div className="flex items-center justify-between gap-1.5 mb-2">
@@ -221,12 +264,25 @@ export function Dashboard({
                       <span className="rounded-full bg-blue-50 text-blue-800 px-2 py-0.5 text-[10px] font-bold">
                         {ev.category}
                       </span>
-                      {ev.isArchived && (
+                      {ev.isDeleted && archiveInfo && (
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-bold ${
+                            archiveInfo.isExpired
+                              ? 'bg-slate-900 text-amber-300'
+                              : 'bg-rose-100 text-rose-800'
+                          }`}
+                        >
+                          {archiveInfo.isExpired
+                            ? 'Expired (>30d · Admin)'
+                            : `Deleted · ${archiveInfo.daysLeft}d left`}
+                        </span>
+                      )}
+                      {!ev.isDeleted && ev.isArchived && (
                         <span className="rounded-full bg-amber-100 text-amber-800 px-1.5 py-0.5 text-[9.5px] font-bold">
                           Archived
                         </span>
                       )}
-                      {isCreator ? (
+                      {!ev.isDeleted && (isCreator ? (
                         <span className="rounded-full bg-slate-100 text-slate-600 px-1.5 py-0.5 text-[9.5px] font-semibold">
                           Owner
                         </span>
@@ -238,18 +294,32 @@ export function Dashboard({
                         <span className="rounded-full bg-emerald-50 text-emerald-700 px-1.5 py-0.5 text-[9.5px] font-semibold">
                           Shared
                         </span>
-                      )}
+                      ))}
                     </div>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onShareEvent(ev);
-                      }}
-                      title="Share link / QR Code"
-                      className="p-1.5 rounded-lg text-slate-400 hover:bg-blue-50 hover:text-blue-700 transition cursor-pointer"
-                    >
-                      <QrCode className="w-3.5 h-3.5" />
-                    </button>
+                    {ev.isDeleted ? (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRestoreEvent(ev);
+                        }}
+                        title="Restore from Archive"
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2 py-1 text-[10px] font-bold cursor-pointer shrink-0"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        Restore
+                      </button>
+                    ) : (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onShareEvent(ev);
+                        }}
+                        title="Share link / QR Code"
+                        className="p-1.5 rounded-lg text-slate-400 hover:bg-blue-50 hover:text-blue-700 transition cursor-pointer"
+                      >
+                        <QrCode className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
 
                   <h3 className="font-display text-sm sm:text-[15px] font-bold text-slate-900 group-hover:text-blue-800 transition line-clamp-2 leading-snug">

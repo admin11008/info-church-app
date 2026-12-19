@@ -17,6 +17,7 @@ import {
   joinEventAsMember,
   joinSubPageAsMember,
   saveGlobalCategories,
+  softDeleteEvent,
   syncUserProfile,
   updateUserDisplayName,
 } from './services/firestoreService';
@@ -380,8 +381,9 @@ export default function App() {
 
   const visibleSubPages = useMemo(() => {
     if (!user) return [];
-    if (!isSubPageOnlyUser) return subPages;
-    return subPages.filter(
+    const nonDeleted = subPages.filter((sp) => !sp.isDeleted);
+    if (!isSubPageOnlyUser) return nonDeleted;
+    return nonDeleted.filter(
       (sp) =>
         sp.id === activeSubPageId ||
         sp.createdBy?.uid === user.uid ||
@@ -616,6 +618,10 @@ export default function App() {
             onCreateEvent={() => setShowCreateModal(true)}
             onOpenEvent={navigateEvent}
             onShareEvent={(ev) => setShareTarget({ event: ev })}
+            onRestoreEvent={async (ev) => {
+              await softDeleteEvent(ev.id, user, false, displayName);
+              showToast(`Restored "${ev.title}"`);
+            }}
             onOpenAdmin={navigateAdmin}
           />
         )}

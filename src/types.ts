@@ -52,6 +52,9 @@ export interface ChurchEvent {
   updatedAt?: Timestamp | null;
   updatedBy?: UserStamp | null;
   isArchived: boolean;
+  isDeleted?: boolean;
+  deletedAt?: Timestamp | null;
+  deletedBy?: UserStamp | null;
   shareCode: string;
   memberUids: string[];
   subPageOnlyMemberUids?: string[];
@@ -72,6 +75,9 @@ export interface SubPage {
   updatedAt?: Timestamp | null;
   updatedBy?: UserStamp | null;
   isArchived: boolean;
+  isDeleted?: boolean;
+  deletedAt?: Timestamp | null;
+  deletedBy?: UserStamp | null;
   shareCode: string;
   memberUids: string[];
   order: number;

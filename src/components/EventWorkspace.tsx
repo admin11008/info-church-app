@@ -45,12 +45,13 @@ import {
   addIncharge,
   addParticipant,
   createSubPage,
-  deleteEventPermanently,
   deleteSubPagePermanently,
   setInchargeRemoved,
   setParticipantConfirmStatus,
   setParticipantRemoved,
   setParticipantReportStatus,
+  softDeleteEvent,
+  softDeleteSubPage,
   updateEventAgeGroups,
   updateEventMetadata,
   updateEventPhase,
@@ -60,7 +61,14 @@ import {
 } from '../services/firestoreService';
 import { computeGenderTotals } from '../utils/defaults';
 import { exportEventSummaryCsv } from '../utils/exportCsv';
-import { formatEventDate, formatEventTime, formatShortDateTime, formatTimestamp, getShortName } from '../utils/format';
+import {
+  formatEventDate,
+  formatEventTime,
+  formatShortDateTime,
+  formatTimestamp,
+  getArchiveDaysLeft,
+  getShortName,
+} from '../utils/format';
 import { AgeGroupModal } from './AgeGroupModal';
 import { CellDrawerModal } from './CellDrawerModal';
 import { EventFormModal } from './EventFormModal';
@@ -156,6 +164,7 @@ export function EventWorkspace({
   const [subPageFilter, setSubPageFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
   const [showTimeInput, setShowTimeInput] = useState(false);
+  const [showDeletedSubs, setShowDeletedSubs] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Tick every 15s so Confirmation & Report auto-switch timers activate live
@@ -751,15 +760,53 @@ export function EventWorkspace({
 
   const handleDeleteSubPage = async (sp: SubPage) => {
     if (!isPageCreator) return;
-    if (!window.confirm(`Delete sub page "${sp.title}"?`)) return;
+    if (
+      !window.confirm(
+        `Move sub page "${sp.title}" to Archive? You can restore it within 30 days (Admin keeps it permanently).`
+      )
+    ) {
+      return;
+    }
+    try {
+      await softDeleteSubPage(event.id, sp.id, currentUser, true, displayName);
+      if (activeSubPageId === sp.id) onSelectSubPage(null);
+      onToast('Sub page moved to Archive (30 days)');
+    } catch {
+      onToast('Could not archive sub page', 'error');
+    }
+  };
+
+  const handleRestoreSubPage = async (sp: SubPage) => {
+    if (!isPageCreator) return;
+    try {
+      await softDeleteSubPage(event.id, sp.id, currentUser, false, displayName);
+      onToast(`Restored "${sp.title}"`);
+    } catch {
+      onToast('Could not restore sub page', 'error');
+    }
+  };
+
+  const handleHardDeleteSubPage = async (sp: SubPage) => {
+    if (!isAdmin) return;
+    if (!window.confirm(`PERMANENTLY delete sub page "${sp.title}"? Cannot be undone!`)) return;
     try {
       await deleteSubPagePermanently(event.id, sp.id);
       if (activeSubPageId === sp.id) onSelectSubPage(null);
-      onToast('Sub page deleted');
+      onToast('Sub page permanently deleted');
     } catch {
       onToast('Could not delete sub page', 'error');
     }
   };
+
+  const deletedSubPages = useMemo(
+    () =>
+      subPages.filter((sp) => {
+        if (!sp.isDeleted) return false;
+        if (isAdmin) return true;
+        return !getArchiveDaysLeft(sp.deletedAt).isExpired;
+      }),
+    [subPages, isAdmin]
+  );
 
   const handleArchiveToggle = async () => {
     if (!isPageCreator) return;
@@ -778,13 +825,19 @@ export function EventWorkspace({
 
   const handleDeleteEvent = async () => {
     if (!isPageCreator) return;
-    if (!window.confirm(`Permanently delete "${event.title}"?`)) return;
+    if (
+      !window.confirm(
+        `Move "${event.title}" to Archive? You can restore it within 30 days (Admin keeps it permanently).`
+      )
+    ) {
+      return;
+    }
     try {
-      await deleteEventPermanently(event.id);
-      onToast('Event deleted');
+      await softDeleteEvent(event.id, currentUser, true, displayName);
+      onToast('Moved to Archive (30 days)');
       onBack();
     } catch {
-      onToast('Could not delete event', 'error');
+      onToast('Could not move event to Archive', 'error');
     }
   };
 
@@ -1259,7 +1312,60 @@ export function EventWorkspace({
               Add Sub Page
             </button>
           )}
+          {isPageCreator && deletedSubPages.length > 0 && (
+            <button
+              onClick={() => setShowDeletedSubs((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${
+                showDeletedSubs
+                  ? 'bg-rose-600 border-rose-600 text-white'
+                  : 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100'
+              }`}
+            >
+              <Trash2 className="w-3 h-3" />
+              Archive ({deletedSubPages.length})
+            </button>
+          )}
         </div>
+
+        {/* Deleted Sub Pages Archive Drawer */}
+        {isPageCreator && showDeletedSubs && deletedSubPages.length > 0 && (
+          <div className="no-print rounded-xl bg-rose-50/70 border border-rose-200 p-2.5 flex flex-wrap items-center gap-2">
+            <span className="text-[10.5px] font-bold text-rose-800 mr-1">
+              {isAdmin ? 'Deleted Sub Pages (No Limit):' : 'Deleted Sub Pages (30d):'}
+            </span>
+            {deletedSubPages.map((sp) => {
+              const info = getArchiveDaysLeft(sp.deletedAt);
+              return (
+                <div
+                  key={sp.id}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-rose-200 px-2.5 py-1 text-[11px]"
+                >
+                  <span className="font-bold text-slate-800 line-through">{sp.title}</span>
+                  <span className="text-[9.5px] text-rose-700 font-semibold">
+                    {info.isExpired ? '>30d' : `${info.daysLeft}d`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleRestoreSubPage(sp)}
+                    className="inline-flex items-center gap-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white px-1.5 py-0.5 text-[10px] font-bold cursor-pointer"
+                  >
+                    <RotateCcw className="w-2.5 h-2.5" /> Restore
+                  </button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => handleHardDeleteSubPage(sp)}
+                      title="Delete Permanently"
+                      className="p-0.5 rounded bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+                    >
+                      <Trash2 className="w-2.5 h-2.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Compact KPI Strip: Expected · Confirmed · Attend ✓ · Absent ✕ · Male · Female · Children · Removed */}
         <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5 sm:gap-2">
