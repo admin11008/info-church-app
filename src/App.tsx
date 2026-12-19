@@ -532,9 +532,7 @@ export default function App() {
   }
 
   const displayedEvents = Array.from(
-    new Map(
-      [...memberEvents, ...subOnlyEvents, ...(isAdmin ? adminEvents : [])].map((e) => [e.id, e])
-    ).values()
+    new Map([...memberEvents, ...subOnlyEvents].map((e) => [e.id, e])).values()
   );
 
   const scopeIncharges = activeSubPageId
