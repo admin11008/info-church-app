@@ -36,7 +36,7 @@ export function UserPagesView({
   const [catFilter, setCatFilter] = useState<string>('ALL');
   const [creatorFilter, setCreatorFilter] = useState<string>('ALL');
   const [sortBy, setSortBy] = useState<'updated_desc' | 'date_desc' | 'title_asc'>('updated_desc');
-  const [viewMode, setViewMode] = useState<'grid' | 'list' | 'table'>('grid');
+  const [viewMode, setViewMode] = useState<'table' | 'list' | 'grid'>('table');
 
   // ONLY non-deleted pages created by OTHER users (not Admin)
   const otherUsersEvents = useMemo(
@@ -176,9 +176,9 @@ export function UserPagesView({
         <div className="inline-flex rounded-xl bg-slate-100 p-0.5 self-start lg:self-auto shrink-0">
           {(
             [
-              { id: 'grid', label: 'Grid', icon: LayoutGrid },
-              { id: 'list', label: 'List', icon: List },
               { id: 'table', label: 'Table', icon: Table2 },
+              { id: 'list', label: 'List', icon: List },
+              { id: 'grid', label: 'Grid', icon: LayoutGrid },
             ] as const
           ).map((item) => {
             const Icon = item.icon;
