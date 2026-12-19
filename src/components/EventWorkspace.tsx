@@ -1181,15 +1181,35 @@ export function EventWorkspace({
 
           <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
             {event.confirmationAt && !showTimeInput && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 px-2 py-0.5 font-medium">
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 pl-2 pr-1 py-0.5 font-medium">
                 <Clock className="w-3 h-3" />
                 Conf: {formatShortDateTime(event.confirmationAt)}
+                {isPageCreator && (
+                  <button
+                    type="button"
+                    onClick={() => handleSaveTimer('confirmationAt', '')}
+                    title="Clear Confirmation timer"
+                    className="rounded-full p-0.5 text-amber-700 hover:bg-amber-200/80 hover:text-rose-700 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
               </span>
             )}
             {event.reportAt && !showTimeInput && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-900 px-2 py-0.5 font-medium">
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-900 pl-2 pr-1 py-0.5 font-medium">
                 <Clock className="w-3 h-3" />
                 Report: {formatShortDateTime(event.reportAt)}
+                {isPageCreator && (
+                  <button
+                    type="button"
+                    onClick={() => handleSaveTimer('reportAt', '')}
+                    title="Clear Report timer"
+                    className="rounded-full p-0.5 text-emerald-700 hover:bg-emerald-200/80 hover:text-rose-700 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
               </span>
             )}
             {isPageCreator &&
@@ -1199,7 +1219,7 @@ export function EventWorkspace({
                     <span>Conf:</span>
                     <input
                       type="date"
-                      defaultValue={event.confirmationAt?.split('T')[0] || ''}
+                      value={event.confirmationAt?.split('T')[0] || ''}
                       onChange={(e) => {
                         const d = e.target.value;
                         const t = event.confirmationAt?.split('T')[1]?.slice(0, 5) || '00:00';
@@ -1209,7 +1229,7 @@ export function EventWorkspace({
                     />
                     <input
                       type="time"
-                      defaultValue={event.confirmationAt?.split('T')[1]?.slice(0, 5) || ''}
+                      value={event.confirmationAt?.split('T')[1]?.slice(0, 5) || ''}
                       onChange={(e) => {
                         const d = event.confirmationAt?.split('T')[0] || event.date || '';
                         const t = e.target.value;
@@ -1217,12 +1237,21 @@ export function EventWorkspace({
                       }}
                       className="rounded-md border border-amber-300 bg-white px-1.5 py-0.5 text-[10px] outline-none cursor-pointer"
                     />
+                    {event.confirmationAt && (
+                      <button
+                        type="button"
+                        onClick={() => handleSaveTimer('confirmationAt', '')}
+                        className="rounded px-1.5 py-0.5 text-[9.5px] font-bold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
                   </div>
                   <div className="flex items-center gap-1 text-[10px] font-bold text-emerald-800">
                     <span>Report:</span>
                     <input
                       type="date"
-                      defaultValue={event.reportAt?.split('T')[0] || ''}
+                      value={event.reportAt?.split('T')[0] || ''}
                       onChange={(e) => {
                         const d = e.target.value;
                         const t = event.reportAt?.split('T')[1]?.slice(0, 5) || '00:00';
@@ -1232,7 +1261,7 @@ export function EventWorkspace({
                     />
                     <input
                       type="time"
-                      defaultValue={event.reportAt?.split('T')[1]?.slice(0, 5) || ''}
+                      value={event.reportAt?.split('T')[1]?.slice(0, 5) || ''}
                       onChange={(e) => {
                         const d = event.reportAt?.split('T')[0] || event.date || '';
                         const t = e.target.value;
@@ -1240,6 +1269,15 @@ export function EventWorkspace({
                       }}
                       className="rounded-md border border-emerald-300 bg-white px-1.5 py-0.5 text-[10px] outline-none cursor-pointer"
                     />
+                    {event.reportAt && (
+                      <button
+                        type="button"
+                        onClick={() => handleSaveTimer('reportAt', '')}
+                        className="rounded px-1.5 py-0.5 text-[9.5px] font-bold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
                   </div>
                   <button
                     type="button"

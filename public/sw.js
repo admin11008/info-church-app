@@ -1,4 +1,4 @@
-const CACHE_NAME = 'info-pwa-v20';
+const CACHE_NAME = 'info-pwa-v21';
 const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png', '/favicon.svg'];
 
 self.addEventListener('install', (event) => {

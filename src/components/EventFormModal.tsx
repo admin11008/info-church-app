@@ -182,10 +182,21 @@ export function EventFormModal({
             {/* Schedule Date & Time */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="flex items-center gap-1 text-xs font-semibold text-slate-700 mb-1">
-                  <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                  Schedule Date
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="flex items-center gap-1 text-xs font-semibold text-slate-700">
+                    <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                    Schedule Date
+                  </label>
+                  {date && (
+                    <button
+                      type="button"
+                      onClick={() => setDate('')}
+                      className="text-[10px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
                 <div className="relative flex items-center">
                   <input
                     ref={dateInputRef}
@@ -207,10 +218,21 @@ export function EventFormModal({
               </div>
 
               <div>
-                <label className="flex items-center gap-1 text-xs font-semibold text-slate-700 mb-1">
-                  <Clock className="w-3.5 h-3.5 text-slate-400" />
-                  Schedule Time
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="flex items-center gap-1 text-xs font-semibold text-slate-700">
+                    <Clock className="w-3.5 h-3.5 text-slate-400" />
+                    Schedule Time
+                  </label>
+                  {time && (
+                    <button
+                      type="button"
+                      onClick={() => setTime('')}
+                      className="text-[10px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
                 <div className="relative flex items-center">
                   <input
                     ref={timeInputRef}
