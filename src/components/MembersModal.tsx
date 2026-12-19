@@ -159,11 +159,11 @@ export function MembersModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm sm:p-4 animate-fade-in"
+      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm pt-2 px-2 pb-2 sm:p-4 animate-fade-in"
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[88vh] animate-slide-up sm:animate-scale-in"
+        className="w-full sm:max-w-lg rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[calc(100dvh-1rem)] sm:max-h-[88dvh] animate-scale-in"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -202,7 +202,7 @@ export function MembersModal({
         </div>
 
         {/* List */}
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-2 custom-scroll">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3.5 pb-6 space-y-2 custom-scroll safe-bottom">
           {filtered.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-500">
               No joined members found.
