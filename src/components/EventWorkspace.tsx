@@ -761,7 +761,7 @@ export function EventWorkspace({
     if (!isPageCreator) return;
     if (
       !window.confirm(
-        `Delete sub page "${sp.title}"? You can restore it within 30 days (Admin keeps it permanently).`
+        `Delete sub page "${sp.title}"? You can restore it within 30 days.`
       )
     ) {
       return;
@@ -770,8 +770,10 @@ export function EventWorkspace({
       await softDeleteSubPage(event.id, sp.id, currentUser, true, displayName);
       if (activeSubPageId === sp.id) onSelectSubPage(null);
       onToast('Sub page deleted (restorable for 30 days)');
-    } catch {
-      onToast('Could not delete sub page', 'error');
+    } catch (err) {
+      console.error('Delete sub page error:', err);
+      const code = (err as { code?: string })?.code;
+      onToast(code ? `Could not delete sub page (${code})` : 'Could not delete sub page', 'error');
     }
   };
 
@@ -811,7 +813,7 @@ export function EventWorkspace({
     if (!isPageCreator) return;
     if (
       !window.confirm(
-        `Delete "${event.title}"? You can restore it within 30 days (Admin keeps it permanently).`
+        `Delete "${event.title}"? You can restore it within 30 days.`
       )
     ) {
       return;
@@ -820,8 +822,10 @@ export function EventWorkspace({
       await softDeleteEvent(event.id, currentUser, true, displayName);
       onToast('Deleted (restorable for 30 days)');
       onBack();
-    } catch {
-      onToast('Could not delete event', 'error');
+    } catch (err) {
+      console.error('Delete event error:', err);
+      const code = (err as { code?: string })?.code;
+      onToast(code ? `Could not delete event (${code})` : 'Could not delete event', 'error');
     }
   };
 

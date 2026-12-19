@@ -162,9 +162,15 @@ service cloud.firestore {
       );
     }
 
+    function isResourceCreator() {
+      return resource.data.get('createdBy', null) is map
+        && resource.data.createdBy.get('uid', null) == request.auth.uid;
+    }
+
     function isParentEventCreator(eventId) {
       return exists(/databases/$(database)/documents/events/$(eventId))
-        && get(/databases/$(database)/documents/events/$(eventId)).data.createdBy.uid == request.auth.uid;
+        && get(/databases/$(database)/documents/events/$(eventId)).data.get('createdBy', null) is map
+        && get(/databases/$(database)/documents/events/$(eventId)).data.createdBy.get('uid', null) == request.auth.uid;
     }
 
     function isNonEmptyString(val, maxLen) {
@@ -197,8 +203,13 @@ service cloud.firestore {
 
     function isRecent(time) {
       return time is timestamp
-        && time > request.time - duration.value(5, 'm')
-        && time <= request.time;
+        && (
+          time == request.time
+          || (
+            time > request.time - duration.value(5, 'm')
+            && time <= request.time
+          )
+        );
     }
 
     function areImmutableFieldsUnchanged(fields) {
@@ -261,8 +272,8 @@ service cloud.firestore {
         // Soft-delete transition: false -> true must record current user as deletedBy and recent deletedAt
         !wasDeleted && willBeDeleted
         && 'deletedBy' in request.resource.data
-        && request.resource.data.deletedBy != null
-        && request.resource.data.deletedBy.uid == request.auth.uid
+        && request.resource.data.deletedBy is map
+        && request.resource.data.deletedBy.get('uid', null) == request.auth.uid
         && 'deletedAt' in request.resource.data
         && isRecent(request.resource.data.deletedAt)
       ) || (
@@ -283,8 +294,46 @@ service cloud.firestore {
       );
     }
 
+    // Strict field-scoped validator for explicit soft-delete / restore updates so
+    // creator/admin transitions are never blocked by unrelated legacy fields.
+    function isValidSoftDeleteOrRestoreUpdate() {
+      return affectedKeys().hasOnly(['isDeleted', 'deletedAt', 'deletedBy', 'updatedBy', 'updatedAt'])
+        && affectedKeys().hasAny(['isDeleted'])
+        && (
+          !('isDeleted' in request.resource.data)
+          || request.resource.data.isDeleted is bool
+        )
+        && isValidArchiveDeleteTransition()
+        && (
+          !affectedKeys().hasAny(['updatedBy'])
+          || (
+            'updatedBy' in request.resource.data
+            && isValidActorMap(request.resource.data.updatedBy)
+            && request.resource.data.updatedBy.uid == request.auth.uid
+          )
+        )
+        && (
+          !affectedKeys().hasAny(['updatedAt'])
+          || (
+            'updatedAt' in request.resource.data
+            && isRecent(request.resource.data.updatedAt)
+          )
+        )
+        && (
+          !('deletedBy' in request.resource.data)
+          || request.resource.data.deletedBy == null
+          || isValidActorMap(request.resource.data.deletedBy)
+        )
+        && (
+          !('deletedAt' in request.resource.data)
+          || request.resource.data.deletedAt == null
+          || request.resource.data.deletedAt is timestamp
+        );
+    }
+
     function isValidSelfAppendUidList(fieldName) {
-      let existing = resource.data.get(fieldName, []);
+      let existingRaw = resource.data.get(fieldName, []);
+      let existing = existingRaw == null ? [] : existingRaw;
       let incoming = request.resource.data.get(fieldName, []);
       return existing is list
         && incoming is list
@@ -296,7 +345,7 @@ service cloud.firestore {
 
     function isOptionalActorSelfOrNull(data, fieldName) {
       let actor = data.get(fieldName, null);
-      return actor == null || actor.uid == request.auth.uid;
+      return actor == null || (actor is map && actor.get('uid', null) == request.auth.uid);
     }
 
     function isValidSelfJoin(fieldName) {
@@ -594,52 +643,64 @@ service cloud.firestore {
         && (!('deletedAt' in request.resource.data) || request.resource.data.deletedAt == null)
         && (!('deletedBy' in request.resource.data) || request.resource.data.deletedBy == null);
 
-      allow update: if isActiveUser()
-        && isValidEvent(request.resource.data, eventId)
-        && areImmutableFieldsUnchanged(['id', 'createdBy', 'createdAt'])
-        && (
-          !affectedKeys().hasAny(['updatedBy'])
-          || request.resource.data.updatedBy.uid == request.auth.uid
+      allow update: if isActiveUser() && (
+        // Explicit branch for soft-delete / restore by event creator or admin
+        // so unrelated legacy fields never block moving an event to/from Deleted.
+        (
+          (isAdmin() || isResourceCreator())
+          && isValidSoftDeleteOrRestoreUpdate()
         )
-        && (
-          !affectedKeys().hasAny(['updatedAt'])
-          || isRecent(request.resource.data.updatedAt)
-        )
-        && isValidArchiveDeleteTransition()
-        && (
-          // Self-join via share link / QR (only adds current user to memberUids)
-          isValidSelfJoin('memberUids')
-          // Self-join via sub-page link (only adds current user to subPageOnlyMemberUids)
-          || isValidSelfJoin('subPageOnlyMemberUids')
-          // Collaborative edit by existing full member, creator, or admin
-          || (
-            (
-              isAdmin()
-              || resource.data.createdBy.uid == request.auth.uid
-              || request.auth.uid in resource.data.memberUids
-            )
-            && (
-              isAdmin()
-              || resource.data.createdBy.uid == request.auth.uid
-              || !affectedKeys().hasAny([
-                'isArchived', 'eventPhase', 'confirmationAt', 'reportAt',
-                'isDeleted', 'deletedAt', 'deletedBy'
-              ])
-            )
-            && (
-              isAdmin()
-              || resource.data.createdBy.uid == request.auth.uid
-              || !affectedKeys().hasAny(['memberUids'])
-              || isValidSelfAppendUidList('memberUids')
-            )
-            && (
-              isAdmin()
-              || resource.data.createdBy.uid == request.auth.uid
-              || !affectedKeys().hasAny(['subPageOnlyMemberUids'])
-              || isValidSelfAppendUidList('subPageOnlyMemberUids')
+        || (
+          isValidEvent(request.resource.data, eventId)
+          && areImmutableFieldsUnchanged(['id', 'createdBy', 'createdAt'])
+          && (
+            !affectedKeys().hasAny(['updatedBy'])
+            || request.resource.data.updatedBy.uid == request.auth.uid
+          )
+          && (
+            !affectedKeys().hasAny(['updatedAt'])
+            || isRecent(request.resource.data.updatedAt)
+          )
+          && isValidArchiveDeleteTransition()
+          && (
+            // Self-join via share link / QR (only adds current user to memberUids)
+            isValidSelfJoin('memberUids')
+            // Self-join via sub-page link (only adds current user to subPageOnlyMemberUids)
+            || isValidSelfJoin('subPageOnlyMemberUids')
+            // Collaborative edit by existing full member, creator, or admin
+            || (
+              (
+                isAdmin()
+                || isResourceCreator()
+                || (
+                  resource.data.get('memberUids', []) is list
+                  && request.auth.uid in resource.data.get('memberUids', [])
+                )
+              )
+              && (
+                isAdmin()
+                || isResourceCreator()
+                || !affectedKeys().hasAny([
+                  'isArchived', 'eventPhase', 'confirmationAt', 'reportAt',
+                  'isDeleted', 'deletedAt', 'deletedBy'
+                ])
+              )
+              && (
+                isAdmin()
+                || isResourceCreator()
+                || !affectedKeys().hasAny(['memberUids'])
+                || isValidSelfAppendUidList('memberUids')
+              )
+              && (
+                isAdmin()
+                || isResourceCreator()
+                || !affectedKeys().hasAny(['subPageOnlyMemberUids'])
+                || isValidSelfAppendUidList('subPageOnlyMemberUids')
+              )
             )
           )
-        );
+        )
+      );
 
       allow delete: if isAdmin();
 
@@ -742,38 +803,47 @@ service cloud.firestore {
           && (!('deletedBy' in request.resource.data) || request.resource.data.deletedBy == null)
           && exists(/databases/$(database)/documents/events/$(eventId));
 
-        allow update: if isActiveUser()
-          && isValidSubPage(request.resource.data, eventId, subPageId)
-          && areImmutableFieldsUnchanged(['id', 'eventId', 'createdBy', 'createdAt'])
-          && (
-            !affectedKeys().hasAny(['updatedBy'])
-            || request.resource.data.updatedBy.uid == request.auth.uid
+        allow update: if isActiveUser() && (
+          // Explicit branch for soft-delete / restore by subpage creator, parent event
+          // creator, or admin so unrelated legacy fields never block moving a subpage to/from Deleted.
+          (
+            (isAdmin() || isResourceCreator() || isParentEventCreator(eventId))
+            && isValidSoftDeleteOrRestoreUpdate()
           )
-          && (
-            !affectedKeys().hasAny(['updatedAt'])
-            || isRecent(request.resource.data.updatedAt)
-          )
-          && isValidArchiveDeleteTransition()
-          && (
-            // Self-join via sub-page share link / QR
-            isValidSelfJoin('memberUids')
-            // Collaborative edit by active user (archive, soft-delete & member removal restricted)
-            || (
-              (
-                isAdmin()
-                || resource.data.createdBy.uid == request.auth.uid
-                || !affectedKeys().hasAny(['isArchived', 'isDeleted', 'deletedAt', 'deletedBy'])
-                || isParentEventCreator(eventId)
-              )
-              && (
-                isAdmin()
-                || resource.data.createdBy.uid == request.auth.uid
-                || !affectedKeys().hasAny(['memberUids'])
-                || isValidSelfAppendUidList('memberUids')
-                || isParentEventCreator(eventId)
+          || (
+            isValidSubPage(request.resource.data, eventId, subPageId)
+            && areImmutableFieldsUnchanged(['id', 'eventId', 'createdBy', 'createdAt'])
+            && (
+              !affectedKeys().hasAny(['updatedBy'])
+              || request.resource.data.updatedBy.uid == request.auth.uid
+            )
+            && (
+              !affectedKeys().hasAny(['updatedAt'])
+              || isRecent(request.resource.data.updatedAt)
+            )
+            && isValidArchiveDeleteTransition()
+            && (
+              // Self-join via sub-page share link / QR
+              isValidSelfJoin('memberUids')
+              // Collaborative edit by active user (archive, soft-delete & member removal restricted)
+              || (
+                (
+                  isAdmin()
+                  || isResourceCreator()
+                  || !affectedKeys().hasAny(['isArchived', 'isDeleted', 'deletedAt', 'deletedBy'])
+                  || isParentEventCreator(eventId)
+                )
+                && (
+                  isAdmin()
+                  || isResourceCreator()
+                  || !affectedKeys().hasAny(['memberUids'])
+                  || isValidSelfAppendUidList('memberUids')
+                  || isParentEventCreator(eventId)
+                )
               )
             )
-          );
+          )
+        );
 
         allow delete: if isAdmin();
 

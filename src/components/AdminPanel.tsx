@@ -200,12 +200,14 @@ export function AdminPanel({
   };
 
   const handleSoftDeleteEvent = async (ev: ChurchEvent) => {
-    if (!window.confirm(`Delete "${ev.title}"? Admin keeps it forever with Restore.`)) return;
+    if (!window.confirm(`Delete "${ev.title}"? You can restore it anytime from Deleted.`)) return;
     try {
       await softDeleteEvent(ev.id, currentUser, true);
       onToast('Moved to Deleted');
-    } catch {
-      onToast('Could not delete event', 'error');
+    } catch (err) {
+      console.error('Admin delete event error:', err);
+      const code = (err as { code?: string })?.code;
+      onToast(code ? `Could not delete event (${code})` : 'Could not delete event', 'error');
     }
   };
 
