@@ -6,7 +6,7 @@ import {
   signInWithPopup,
   updateProfile,
 } from 'firebase/auth';
-import { Download, Eye, EyeOff, Loader2, Lock, Mail, Radio, ShieldCheck, Users, QrCode, User as UserIcon } from 'lucide-react';
+import { Download, Eye, EyeOff, Loader2, Lock, Mail, User as UserIcon } from 'lucide-react';
 import { auth, googleProvider } from '../firebase';
 import { syncUserProfile } from '../services/firestoreService';
 
@@ -99,109 +99,61 @@ export function AuthScreen({ onShowInstall, isInstalled, pendingEventHint }: Aut
   };
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-[#f6f7fb]">
-      {/* Left Hero Panel */}
-      <div className="relative overflow-hidden bg-gradient-to-br from-[#0f235c] via-[#1e3a8a] to-[#2563eb] text-white lg:w-[48%] px-6 py-10 sm:px-12 lg:py-16 flex flex-col justify-between">
-        <div className="absolute -top-24 -right-24 w-72 h-72 rounded-full bg-amber-400/15 blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-28 -left-20 w-80 h-80 rounded-full bg-blue-300/15 blur-3xl pointer-events-none" />
+    <div className="min-h-screen flex flex-col items-center justify-center bg-gradient-to-br from-[#0f235c] via-[#1e3a8a] to-[#2563eb] p-4 sm:p-6 relative overflow-hidden">
+      <div className="absolute -top-28 -right-24 w-72 h-72 rounded-full bg-amber-400/15 blur-3xl pointer-events-none" />
+      <div className="absolute -bottom-28 -left-24 w-80 h-80 rounded-full bg-blue-300/15 blur-3xl pointer-events-none" />
 
-        <div className="relative flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <img
-              src="/icon-192.png"
-              alt="Info"
-              className="w-11 h-11 rounded-2xl shadow-lg ring-2 ring-white/25"
-            />
-            <div>
-              <h1 className="font-display text-2xl font-extrabold tracking-tight leading-none">
-                Info
-              </h1>
-              <p className="text-[11px] font-medium text-blue-200 tracking-wide uppercase mt-0.5">
-                info.sni.org.in
-              </p>
-            </div>
-          </div>
+      {!isInstalled && (
+        <button
+          onClick={onShowInstall}
+          className="absolute top-4 right-4 z-10 inline-flex items-center gap-1.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur transition cursor-pointer"
+        >
+          <Download className="w-3.5 h-3.5" />
+          Install App
+        </button>
+      )}
 
-          {!isInstalled && (
-            <button
-              onClick={onShowInstall}
-              className="inline-flex items-center gap-1.5 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur transition cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Install App
-            </button>
-          )}
-        </div>
-
-        <div className="relative my-8 lg:my-0">
-          <div className="inline-flex items-center gap-2 rounded-full bg-white/10 border border-white/15 px-3 py-1 text-xs font-medium text-amber-200 mb-5">
-            <Radio className="w-3.5 h-3.5 animate-pulse" />
-            Live Church Counting Platform
-          </div>
-          <h2 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight leading-[1.15]">
-            Every gathering, counted with clarity &amp; care.
-          </h2>
-          <p className="mt-4 text-blue-100/90 text-sm sm:text-base max-w-md leading-relaxed">
-            Record participant names by age group and incharge leader, track real-time totals together, see who added or removed each entry, and share effortlessly via link or QR code.
+      <div className="relative w-full max-w-md space-y-5 animate-scale-in">
+        {/* Clean Minimal Brand Header */}
+        <div className="flex flex-col items-center text-white">
+          <img
+            src="/icon-192.png"
+            alt="Info"
+            className="w-16 h-16 rounded-2xl shadow-xl ring-4 ring-white/20 mb-3"
+          />
+          <h1 className="font-display text-3xl font-extrabold tracking-tight leading-none">
+            Info
+          </h1>
+          <p className="text-xs font-medium text-blue-200 tracking-wide mt-1">
+            info.sni.org.in
           </p>
-
-          <div className="mt-8 grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-lg">
-            <div className="rounded-2xl bg-white/10 border border-white/10 p-3.5 backdrop-blur-sm">
-              <Users className="w-4 h-4 text-amber-300 mb-2" />
-              <p className="text-xs font-semibold">Names &amp; Groups</p>
-              <p className="text-[11px] text-blue-100/80 mt-0.5">Custom age groups &amp; leaders</p>
-            </div>
-            <div className="rounded-2xl bg-white/10 border border-white/10 p-3.5 backdrop-blur-sm">
-              <ShieldCheck className="w-4 h-4 text-emerald-300 mb-2" />
-              <p className="text-xs font-semibold">Audit Stamps</p>
-              <p className="text-[11px] text-blue-100/80 mt-0.5">Added &amp; removed tracking</p>
-            </div>
-            <div className="rounded-2xl bg-white/10 border border-white/10 p-3.5 backdrop-blur-sm">
-              <QrCode className="w-4 h-4 text-sky-300 mb-2" />
-              <p className="text-xs font-semibold">QR Sharing</p>
-              <p className="text-[11px] text-blue-100/80 mt-0.5">Opens live inside the app</p>
-            </div>
-          </div>
         </div>
 
-        <p className="relative text-xs text-blue-200/80 hidden lg:block">
-          Sign in required for all church leaders &amp; members to keep attendance records accurate.
-        </p>
-      </div>
-
-      {/* Right Login Card */}
-      <div className="flex-1 flex items-center justify-center p-5 sm:p-10">
-        <div className="w-full max-w-md bg-white rounded-3xl shadow-xl shadow-slate-200/70 border border-slate-200/80 p-6 sm:p-8 animate-scale-in">
+        {/* Login Card */}
+        <div className="bg-white rounded-3xl shadow-2xl border border-white/40 p-6 sm:p-7">
           {pendingEventHint && (
-            <div className="mb-5 rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-900 font-medium">
-              A shared event link was opened. Please sign in to view and count participants in that event.
+            <div className="mb-4 rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900 font-medium">
+              Please sign in to open the shared link.
             </div>
           )}
 
-          <div className="mb-6">
-            <h3 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
+          <div className="mb-5 text-center">
+            <h2 className="font-display text-xl font-bold text-slate-900 tracking-tight">
               {mode === 'login'
-                ? 'Welcome back'
+                ? 'Sign In'
                 : mode === 'signup'
-                  ? 'Create account'
-                  : 'Reset password'}
-            </h3>
-            <p className="text-sm text-slate-500 mt-1">
-              {mode === 'login'
-                ? 'Sign in with Google or Gmail & password to continue.'
-                : mode === 'signup'
-                  ? 'Join Info to create and collaborate on church events.'
-                  : 'Enter your email and we will send a reset link.'}
-            </p>
+                  ? 'Create Account'
+                  : 'Reset Password'}
+            </h2>
           </div>
 
           {error && (
-            <div className="mb-4 rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-sm text-rose-700 font-medium">
+            <div className="mb-4 rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs sm:text-sm text-rose-700 font-medium">
               {error}
             </div>
           )}
           {message && (
-            <div className="mb-4 rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-sm text-emerald-700 font-medium">
+            <div className="mb-4 rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs sm:text-sm text-emerald-700 font-medium">
               {message}
             </div>
           )}
@@ -239,27 +191,25 @@ export function AuthScreen({ onShowInstall, isInstalled, pendingEventHint }: Aut
                 Continue with Google
               </button>
 
-              <div className="my-5 flex items-center gap-3 text-xs text-slate-400 font-medium">
+              <div className="my-4 flex items-center gap-3 text-[11px] text-slate-400 font-medium">
                 <div className="h-px flex-1 bg-slate-200" />
-                <span>OR WITH EMAIL</span>
+                <span>OR</span>
                 <div className="h-px flex-1 bg-slate-200" />
               </div>
             </>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-3.5">
             {mode === 'signup' && (
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Full Name
-                </label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
                 <div className="relative">
                   <UserIcon className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="e.g. Suresh Kumar"
+                    placeholder="Enter name"
                     required
                     className="w-full rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white pl-10 pr-4 py-2.5 text-sm outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 transition"
                   />
@@ -268,9 +218,7 @@ export function AuthScreen({ onShowInstall, isInstalled, pendingEventHint }: Aut
             )}
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Email Address (Gmail)
-              </label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Email</label>
               <div className="relative">
                 <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
@@ -287,7 +235,7 @@ export function AuthScreen({ onShowInstall, isInstalled, pendingEventHint }: Aut
 
             {mode !== 'reset' && (
               <div>
-                <div className="flex items-center justify-between mb-1.5">
+                <div className="flex items-center justify-between mb-1">
                   <label className="block text-xs font-semibold text-slate-700">Password</label>
                   {mode === 'login' && (
                     <button
@@ -341,10 +289,10 @@ export function AuthScreen({ onShowInstall, isInstalled, pendingEventHint }: Aut
             </button>
           </form>
 
-          <div className="mt-6 text-center text-sm text-slate-600">
+          <div className="mt-5 text-center text-xs sm:text-sm text-slate-600">
             {mode === 'login' ? (
               <>
-                New member?{' '}
+                New user?{' '}
                 <button
                   onClick={() => {
                     setMode('signup');
@@ -353,7 +301,7 @@ export function AuthScreen({ onShowInstall, isInstalled, pendingEventHint }: Aut
                   }}
                   className="font-semibold text-blue-700 hover:underline cursor-pointer"
                 >
-                  Create an account
+                  Create account
                 </button>
               </>
             ) : (
