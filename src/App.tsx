@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
   collection,
@@ -10,35 +10,58 @@ import {
 } from 'firebase/firestore';
 import { AlertCircle, CheckCircle2, Loader2, LogOut, ShieldAlert } from 'lucide-react';
 import { auth, db, isAdminEmail } from './firebase';
-import type { AppUser, ChurchEvent, Incharge, Participant } from './types';
+import type { AppUser, ChurchEvent, Incharge, Participant, SubPage } from './types';
+import { DEFAULT_EVENT_CATEGORIES } from './utils/defaults';
 import {
   createEvent,
   joinEventAsMember,
+  joinSubPageAsMember,
+  saveGlobalCategories,
   syncUserProfile,
+  updateUserDisplayName,
 } from './services/firestoreService';
 import { useInstallPrompt } from './hooks/useInstallPrompt';
 import { AuthScreen } from './components/AuthScreen';
 import { Navbar } from './components/Navbar';
 import { Dashboard } from './components/Dashboard';
-import { EventWorkspace } from './components/EventWorkspace';
+import { EventWorkspace, type SubPageData } from './components/EventWorkspace';
 import { AdminPanel } from './components/AdminPanel';
 import { EventFormModal } from './components/EventFormModal';
 import { ShareEventModal } from './components/ShareEventModal';
 import { InstallAppModal } from './components/InstallAppModal';
+import { RenameModal } from './components/RenameModal';
 
-const PENDING_EVENT_KEY = 'info_pending_event_id';
+const PENDING_ROUTE_KEY = 'info_pending_route';
 
-function readEventIdFromLocation(): string | null {
-  const pathMatch = window.location.pathname.match(/^\/event\/([^/?#]+)/);
-  if (pathMatch) return decodeURIComponent(pathMatch[1]);
+function readRouteFromLocation(): {
+  tab: 'dashboard' | 'admin' | 'event';
+  eventId: string | null;
+  subPageId: string | null;
+} {
+  const path = window.location.pathname;
+  if (path === '/admin') return { tab: 'admin', eventId: null, subPageId: null };
+  const subMatch = path.match(/^\/event\/([^/?#]+)\/sub\/([^/?#]+)/);
+  if (subMatch) {
+    return {
+      tab: 'event',
+      eventId: decodeURIComponent(subMatch[1]),
+      subPageId: decodeURIComponent(subMatch[2]),
+    };
+  }
+  const evMatch = path.match(/^\/event\/([^/?#]+)/);
+  if (evMatch) {
+    return {
+      tab: 'event',
+      eventId: decodeURIComponent(evMatch[1]),
+      subPageId: null,
+    };
+  }
   const params = new URLSearchParams(window.location.search);
-  return params.get('event');
-}
-
-function readRouteTab(): 'dashboard' | 'admin' | 'event' {
-  if (window.location.pathname === '/admin') return 'admin';
-  if (readEventIdFromLocation()) return 'event';
-  return 'dashboard';
+  const qEvent = params.get('event');
+  if (qEvent) {
+    return { tab: 'event', eventId: qEvent, subPageId: params.get('sub') };
+  }
+  return { tab: 'dashboard', eventId: null, subPageId: null };
 }
 
 export default function App() {
@@ -50,26 +73,36 @@ export default function App() {
   const [removedBlocked, setRemovedBlocked] = useState(false);
 
   // Navigation
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'admin' | 'event'>(() => readRouteTab());
-  const [activeEventId, setActiveEventId] = useState<string | null>(() =>
-    readEventIdFromLocation()
-  );
+  const initialRoute = useMemo(() => readRouteFromLocation(), []);
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'admin' | 'event'>(initialRoute.tab);
+  const [activeEventId, setActiveEventId] = useState<string | null>(initialRoute.eventId);
+  const [activeSubPageId, setActiveSubPageId] = useState<string | null>(initialRoute.subPageId);
 
   // Live Data
-  const [events, setEvents] = useState<ChurchEvent[]>([]);
+  const [categories, setCategories] = useState<string[]>(DEFAULT_EVENT_CATEGORIES);
+  const [memberEvents, setMemberEvents] = useState<ChurchEvent[]>([]);
+  const [subOnlyEvents, setSubOnlyEvents] = useState<ChurchEvent[]>([]);
   const [adminEvents, setAdminEvents] = useState<ChurchEvent[]>([]);
   const [adminUsers, setAdminUsers] = useState<AppUser[]>([]);
+
   const [activeEvent, setActiveEvent] = useState<ChurchEvent | null>(null);
-  const [incharges, setIncharges] = useState<Incharge[]>([]);
-  const [participants, setParticipants] = useState<Participant[]>([]);
+  const [subPages, setSubPages] = useState<SubPage[]>([]);
+  const [mainIncharges, setMainIncharges] = useState<Incharge[]>([]);
+  const [mainParticipants, setMainParticipants] = useState<Participant[]>([]);
+  const [subPageDataMap, setSubPageDataMap] = useState<Record<string, SubPageData>>({});
   const [eventLoadError, setEventLoadError] = useState('');
 
   // Modals & Toast
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [shareEvent, setShareEvent] = useState<ChurchEvent | null>(null);
+  const [showRenameModal, setShowRenameModal] = useState(false);
+  const [shareTarget, setShareTarget] = useState<{ event: ChurchEvent; subPage?: SubPage | null } | null>(
+    null
+  );
   const [toast, setToast] = useState<{ msg: string; tone: 'success' | 'error' } | null>(null);
 
   const isAdmin = isAdminEmail(user?.email);
+  const displayName =
+    profile?.displayName || user?.displayName || user?.email?.split('@')[0] || 'Member';
 
   const showToast = useCallback((msg: string, tone: 'success' | 'error' = 'success') => {
     setToast({ msg, tone });
@@ -78,16 +111,17 @@ export default function App() {
     }, 2800);
   }, []);
 
-  // Capture shared event ID if opened while logged out
+  // Save deep-link route if logged out + handle browser Back/Forward
   useEffect(() => {
-    const id = readEventIdFromLocation();
-    if (id) {
-      sessionStorage.setItem(PENDING_EVENT_KEY, id);
+    const r = readRouteFromLocation();
+    if (r.eventId) {
+      sessionStorage.setItem(PENDING_ROUTE_KEY, JSON.stringify({ eventId: r.eventId, subPageId: r.subPageId }));
     }
     const onPopState = () => {
-      const nextId = readEventIdFromLocation();
-      setActiveEventId(nextId);
-      setActiveTab(readRouteTab());
+      const next = readRouteFromLocation();
+      setActiveTab(next.tab);
+      setActiveEventId(next.eventId);
+      setActiveSubPageId(next.subPageId);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -96,7 +130,9 @@ export default function App() {
   const navigateDashboard = useCallback(() => {
     window.history.pushState({}, '', '/');
     setActiveEventId(null);
+    setActiveSubPageId(null);
     setActiveEvent(null);
+    setSubPages([]);
     setEventLoadError('');
     setActiveTab('dashboard');
   }, []);
@@ -104,16 +140,29 @@ export default function App() {
   const navigateAdmin = useCallback(() => {
     window.history.pushState({}, '', '/admin');
     setActiveEventId(null);
+    setActiveSubPageId(null);
     setActiveEvent(null);
     setActiveTab('admin');
   }, []);
 
-  const navigateEvent = useCallback((eventId: string) => {
-    window.history.pushState({}, '', `/event/${encodeURIComponent(eventId)}`);
+  const navigateEvent = useCallback((eventId: string, subPageId?: string | null) => {
+    const url = subPageId
+      ? `/event/${encodeURIComponent(eventId)}/sub/${encodeURIComponent(subPageId)}`
+      : `/event/${encodeURIComponent(eventId)}`;
+    window.history.pushState({}, '', url);
     setActiveEventId(eventId);
+    setActiveSubPageId(subPageId || null);
     setActiveTab('event');
     setEventLoadError('');
   }, []);
+
+  const selectSubPage = useCallback(
+    (subPageId: string | null) => {
+      if (!activeEventId) return;
+      navigateEvent(activeEventId, subPageId);
+    },
+    [activeEventId, navigateEvent]
+  );
 
   // Observe Auth State
   useEffect(() => {
@@ -122,12 +171,15 @@ export default function App() {
         setUser(null);
         setProfile(null);
         setRemovedBlocked(false);
-        setEvents([]);
+        setMemberEvents([]);
+        setSubOnlyEvents([]);
         setAdminEvents([]);
         setAdminUsers([]);
         setActiveEvent(null);
-        setIncharges([]);
-        setParticipants([]);
+        setSubPages([]);
+        setMainIncharges([]);
+        setMainParticipants([]);
+        setSubPageDataMap({});
         setAuthReady(true);
         return;
       }
@@ -141,56 +193,80 @@ export default function App() {
           setRemovedBlocked(true);
         } else {
           setRemovedBlocked(false);
-          // Restore any pending shared event link from before login
-          const pending = sessionStorage.getItem(PENDING_EVENT_KEY);
-          if (pending) {
-            sessionStorage.removeItem(PENDING_EVENT_KEY);
-            navigateEvent(pending);
+          const pendingRaw = sessionStorage.getItem(PENDING_ROUTE_KEY);
+          if (pendingRaw) {
+            sessionStorage.removeItem(PENDING_ROUTE_KEY);
+            try {
+              const p = JSON.parse(pendingRaw) as { eventId: string; subPageId?: string | null };
+              if (p.eventId) navigateEvent(p.eventId, p.subPageId || null);
+            } catch {
+              // ignore malformed
+            }
           }
         }
       } catch {
-        // Fallback so UI still loads if profile sync races
+        // graceful fallback
       } finally {
         setAuthReady(true);
       }
     });
   }, [navigateEvent]);
 
-  // Live listener on current user's profile (immediately blocks if admin removes them!)
+  // Live listener on current user profile (instant block if removed by admin)
   useEffect(() => {
     if (!user) return;
     return onSnapshot(doc(db, 'users', user.uid), (snap) => {
       if (!snap.exists()) return;
       const data = snap.data() as AppUser;
       setProfile(data);
-      if (data.isRemoved && !isAdminEmail(user.email)) {
-        setRemovedBlocked(true);
-      } else {
-        setRemovedBlocked(false);
-      }
+      setRemovedBlocked(data.isRemoved && !isAdminEmail(user.email));
     });
   }, [user]);
 
-  // Live listener for user's accessible events
+  // Live listener for global customizable categories
   useEffect(() => {
     if (!user || removedBlocked) return;
-    const qEvents = query(
-      collection(db, 'events'),
-      where('memberUids', 'array-contains', user.uid)
-    );
     return onSnapshot(
-      qEvents,
+      doc(db, 'config', 'categories'),
       (snap) => {
-        const list = snap.docs.map((d) => ({ ...(d.data() as ChurchEvent), id: d.id }));
-        setEvents(list);
+        if (snap.exists()) {
+          const items = snap.data()?.items;
+          if (Array.isArray(items) && items.length > 0) {
+            setCategories(items.filter((x): x is string => typeof x === 'string' && x.trim().length > 0));
+          }
+        }
       },
-      () => {
-        // index building fallback handled gracefully
-      }
+      () => {}
     );
   }, [user, removedBlocked]);
 
-  // Admin-only live listeners: ALL users & ALL information pages
+  // Live listeners for user's accessible events (full members + sub-page-only members)
+  useEffect(() => {
+    if (!user || removedBlocked) return;
+    const unsubFull = onSnapshot(
+      query(collection(db, 'events'), where('memberUids', 'array-contains', user.uid)),
+      (snap) => {
+        setMemberEvents(snap.docs.map((d) => ({ ...(d.data() as ChurchEvent), id: d.id })));
+      },
+      () => {}
+    );
+    const unsubSubOnly = onSnapshot(
+      query(
+        collection(db, 'events'),
+        where('subPageOnlyMemberUids', 'array-contains', user.uid)
+      ),
+      (snap) => {
+        setSubOnlyEvents(snap.docs.map((d) => ({ ...(d.data() as ChurchEvent), id: d.id })));
+      },
+      () => {}
+    );
+    return () => {
+      unsubFull();
+      unsubSubOnly();
+    };
+  }, [user, removedBlocked]);
+
+  // Admin-only listeners
   useEffect(() => {
     if (!user || !isAdmin) return;
     const unsubUsers = onSnapshot(collection(db, 'users'), (snap) => {
@@ -205,27 +281,42 @@ export default function App() {
     };
   }, [user, isAdmin]);
 
-  // Live listener for currently opened event + subcollections
+  // Live listener for active Event + SubPages + auto-join as Incharge!
   useEffect(() => {
     if (!user || removedBlocked || !activeEventId) {
       setActiveEvent(null);
-      setIncharges([]);
-      setParticipants([]);
+      setSubPages([]);
+      setMainIncharges([]);
+      setMainParticipants([]);
+      setSubPageDataMap({});
       return;
     }
 
     setEventLoadError('');
 
-    // Auto-join user when opening a shared link/QR so it stays visible in their app!
+    // Auto-join Main Page or Sub Page & auto-create Incharge row
     getDoc(doc(db, 'events', activeEventId))
       .then((snap) => {
         if (!snap.exists()) {
           setEventLoadError('This event page was not found or may have been deleted.');
           return;
         }
-        const data = snap.data() as ChurchEvent;
-        if (!data.memberUids?.includes(user.uid)) {
-          joinEventAsMember(activeEventId, user).catch(() => {});
+        const evData = snap.data() as ChurchEvent;
+        const alreadyFullMember =
+          evData.createdBy?.uid === user.uid ||
+          evData.memberUids?.includes(user.uid) ||
+          isAdminEmail(user.email);
+
+        if (activeSubPageId) {
+          joinSubPageAsMember(
+            activeEventId,
+            activeSubPageId,
+            user,
+            alreadyFullMember,
+            displayName
+          ).catch(() => {});
+        } else {
+          joinEventAsMember(activeEventId, user, displayName).catch(() => {});
         }
       })
       .catch(() => {});
@@ -245,32 +336,138 @@ export default function App() {
       }
     );
 
-    const unsubInc = onSnapshot(
-      collection(db, 'events', activeEventId, 'incharges'),
+    const unsubSubPages = onSnapshot(
+      collection(db, 'events', activeEventId, 'subpages'),
       (snap) => {
-        setIncharges(snap.docs.map((d) => ({ ...(d.data() as Incharge), id: d.id })));
+        const list = snap.docs
+          .map((d) => ({ ...(d.data() as SubPage), id: d.id }))
+          .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+        setSubPages(list);
       }
     );
 
-    const unsubPart = onSnapshot(
+    const unsubMainInc = onSnapshot(
+      collection(db, 'events', activeEventId, 'incharges'),
+      (snap) => {
+        setMainIncharges(snap.docs.map((d) => ({ ...(d.data() as Incharge), id: d.id })));
+      }
+    );
+
+    const unsubMainPart = onSnapshot(
       collection(db, 'events', activeEventId, 'participants'),
       (snap) => {
-        setParticipants(snap.docs.map((d) => ({ ...(d.data() as Participant), id: d.id })));
+        setMainParticipants(snap.docs.map((d) => ({ ...(d.data() as Participant), id: d.id })));
       }
     );
 
     return () => {
       unsubEv();
-      unsubInc();
-      unsubPart();
+      unsubSubPages();
+      unsubMainInc();
+      unsubMainPart();
     };
-  }, [user, removedBlocked, activeEventId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, removedBlocked, activeEventId, activeSubPageId]);
+
+  // Determine whether user is sub-page-only on the active event
+  const isSubPageOnlyUser = useMemo(() => {
+    if (!activeEvent || !user) return false;
+    if (isAdmin) return false;
+    if (activeEvent.createdBy?.uid === user.uid) return false;
+    if (activeEvent.memberUids?.includes(user.uid)) return false;
+    return true;
+  }, [activeEvent, user, isAdmin]);
+
+  const visibleSubPages = useMemo(() => {
+    if (!user) return [];
+    if (!isSubPageOnlyUser) return subPages;
+    return subPages.filter(
+      (sp) =>
+        sp.id === activeSubPageId ||
+        sp.createdBy?.uid === user.uid ||
+        sp.memberUids?.includes(user.uid)
+    );
+  }, [subPages, isSubPageOnlyUser, user, activeSubPageId]);
+
+  // Auto-open the user's sub-page when a sub-page-only member opens the Main Page card from Dashboard
+  useEffect(() => {
+    if (isSubPageOnlyUser && !activeSubPageId && visibleSubPages.length > 0 && activeEventId) {
+      navigateEvent(activeEventId, visibleSubPages[0].id);
+    }
+  }, [isSubPageOnlyUser, activeSubPageId, visibleSubPages, activeEventId, navigateEvent]);
+
+  // Live listeners for ALL visible Sub Pages' incharges & participants (for instant Main Page Rollup!)
+  const visibleSubIdsKey = visibleSubPages.map((s) => s.id).join(',');
+  useEffect(() => {
+    if (!user || removedBlocked || !activeEventId || visibleSubPages.length === 0) {
+      setSubPageDataMap({});
+      return;
+    }
+
+    const unsubs: Array<() => void> = [];
+    for (const sp of visibleSubPages) {
+      const unsubI = onSnapshot(
+        collection(db, 'events', activeEventId, 'subpages', sp.id, 'incharges'),
+        (snap) => {
+          const list = snap.docs.map((d) => ({ ...(d.data() as Incharge), id: d.id }));
+          setSubPageDataMap((prev) => ({
+            ...prev,
+            [sp.id]: {
+              incharges: list,
+              participants: prev[sp.id]?.participants || [],
+            },
+          }));
+        }
+      );
+      const unsubP = onSnapshot(
+        collection(db, 'events', activeEventId, 'subpages', sp.id, 'participants'),
+        (snap) => {
+          const list = snap.docs.map((d) => ({ ...(d.data() as Participant), id: d.id }));
+          setSubPageDataMap((prev) => ({
+            ...prev,
+            [sp.id]: {
+              incharges: prev[sp.id]?.incharges || [],
+              participants: list,
+            },
+          }));
+        }
+      );
+      unsubs.push(unsubI, unsubP);
+    }
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, removedBlocked, activeEventId, visibleSubIdsKey]);
 
   const handleSignOut = async () => {
     await signOut(auth);
     window.history.pushState({}, '', '/');
     setActiveTab('dashboard');
     setActiveEventId(null);
+    setActiveSubPageId(null);
+  };
+
+  const handleSaveCategories = async (items: string[]) => {
+    if (!user) return;
+    try {
+      await saveGlobalCategories(user, items);
+      showToast('Categories updated');
+    } catch {
+      showToast('Could not save categories', 'error');
+    }
+  };
+
+  const handleRenameUser = async (newName: string) => {
+    if (!user) return;
+    try {
+      await updateUserDisplayName(user, newName);
+      setProfile((prev) => (prev ? { ...prev, displayName: newName } : prev));
+      showToast('Name updated');
+    } catch {
+      showToast('Could not update name', 'error');
+    }
   };
 
   // Loading splash
@@ -307,7 +504,7 @@ export default function App() {
     );
   }
 
-  // Removed user screen
+  // Removed user blocker
   if (removedBlocked) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#f6f7fb] p-6">
@@ -317,7 +514,7 @@ export default function App() {
           </div>
           <h2 className="font-display text-xl font-extrabold text-slate-900">Access Removed</h2>
           <p className="text-sm text-slate-600 leading-relaxed">
-            Your account (<strong>{user.email}</strong>) has been removed by the administrator. Please contact the church admin if you believe this is a mistake.
+            Your account (<strong>{user.email}</strong>) has been removed by the administrator.
           </p>
           <button
             onClick={handleSignOut}
@@ -331,11 +528,18 @@ export default function App() {
     );
   }
 
-  const displayName =
-    profile?.displayName || user.displayName || user.email?.split('@')[0] || 'Member';
-  const displayedEvents = isAdmin
-    ? Array.from(new Map([...events, ...adminEvents].map((e) => [e.id, e])).values())
-    : events;
+  const displayedEvents = Array.from(
+    new Map(
+      [...memberEvents, ...subOnlyEvents, ...(isAdmin ? adminEvents : [])].map((e) => [e.id, e])
+    ).values()
+  );
+
+  const scopeIncharges = activeSubPageId
+    ? subPageDataMap[activeSubPageId]?.incharges || []
+    : mainIncharges;
+  const scopeParticipants = activeSubPageId
+    ? subPageDataMap[activeSubPageId]?.participants || []
+    : mainParticipants;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f6f7fb]">
@@ -347,18 +551,19 @@ export default function App() {
         isInstalled={install.isInstalled}
         onNavigateDashboard={navigateDashboard}
         onNavigateAdmin={navigateAdmin}
+        onRename={() => setShowRenameModal(true)}
         onInstall={install.triggerInstall}
         onSignOut={handleSignOut}
       />
 
-      <main className="flex-1 pb-12">
+      <main className="flex-1 pb-8">
         {activeTab === 'admin' && isAdmin ? (
           <AdminPanel
             currentUser={user}
             users={adminUsers}
             events={adminEvents}
-            onOpenEvent={navigateEvent}
-            onShareEvent={setShareEvent}
+            onOpenEvent={(id) => navigateEvent(id)}
+            onShareEvent={(ev) => setShareTarget({ event: ev })}
             onBack={navigateDashboard}
             onToast={showToast}
           />
@@ -368,10 +573,10 @@ export default function App() {
               <div className="mx-auto w-14 h-14 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center">
                 <AlertCircle className="w-7 h-7" />
               </div>
-              <h2 className="font-display text-xl font-bold text-slate-900">{eventLoadError}</h2>
+              <h2 className="font-display text-lg font-bold text-slate-900">{eventLoadError}</h2>
               <button
                 onClick={navigateDashboard}
-                className="rounded-xl bg-blue-700 hover:bg-blue-800 text-white px-5 py-2.5 text-sm font-semibold cursor-pointer"
+                className="rounded-xl bg-blue-700 hover:bg-blue-800 text-white px-4 py-2 text-xs font-semibold cursor-pointer"
               >
                 Back to Events
               </button>
@@ -384,23 +589,33 @@ export default function App() {
           ) : (
             <EventWorkspace
               event={activeEvent}
-              incharges={incharges}
-              participants={participants}
+              subPages={subPages}
+              visibleSubPages={visibleSubPages}
+              activeSubPageId={activeSubPageId}
+              isSubPageOnlyUser={isSubPageOnlyUser}
+              subPageDataMap={subPageDataMap}
+              incharges={scopeIncharges}
+              participants={scopeParticipants}
+              categories={categories}
+              onSaveCategories={handleSaveCategories}
               currentUser={user}
+              displayName={displayName}
               isAdmin={isAdmin}
+              onSelectSubPage={selectSubPage}
               onBack={navigateDashboard}
-              onShare={setShareEvent}
+              onShare={(ev, sp) => setShareTarget({ event: ev, subPage: sp || null })}
               onToast={showToast}
             />
           )
         ) : (
           <Dashboard
             events={displayedEvents}
+            categories={categories}
             currentUid={user.uid}
             isAdmin={isAdmin}
             onCreateEvent={() => setShowCreateModal(true)}
             onOpenEvent={navigateEvent}
-            onShareEvent={setShareEvent}
+            onShareEvent={(ev) => setShareTarget({ event: ev })}
             onOpenAdmin={navigateAdmin}
           />
         )}
@@ -410,15 +625,29 @@ export default function App() {
       <EventFormModal
         key={showCreateModal ? 'create-open' : 'create-closed'}
         open={showCreateModal}
+        categories={categories}
+        onSaveCategories={handleSaveCategories}
         onSubmit={async (payload) => {
-          const newId = await createEvent(user, payload);
+          const newId = await createEvent(user, payload, displayName);
           showToast('Info page created!');
           navigateEvent(newId);
         }}
         onClose={() => setShowCreateModal(false)}
       />
 
-      <ShareEventModal event={shareEvent} onClose={() => setShareEvent(null)} />
+      <RenameModal
+        key={showRenameModal ? 'rename-open' : 'rename-closed'}
+        open={showRenameModal}
+        currentName={displayName}
+        onSave={handleRenameUser}
+        onClose={() => setShowRenameModal(false)}
+      />
+
+      <ShareEventModal
+        event={shareTarget?.event || null}
+        subPage={shareTarget?.subPage || null}
+        onClose={() => setShareTarget(null)}
+      />
 
       <InstallAppModal
         open={install.showPopup}
@@ -429,20 +658,17 @@ export default function App() {
         onClose={install.dismissPopup}
       />
 
-      {/* Toast */}
       {toast && (
-        <div className="no-print fixed bottom-5 left-1/2 -translate-x-1/2 z-[110] animate-slide-up">
+        <div className="no-print fixed bottom-4 left-1/2 -translate-x-1/2 z-[110] animate-slide-up">
           <div
-            className={`inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-semibold shadow-xl ${
-              toast.tone === 'error'
-                ? 'bg-rose-600 text-white'
-                : 'bg-slate-900 text-white'
+            className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold shadow-xl ${
+              toast.tone === 'error' ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white'
             }`}
           >
             {toast.tone === 'error' ? (
-              <AlertCircle className="w-4 h-4 shrink-0" />
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
             ) : (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
             )}
             {toast.msg}
           </div>

@@ -1,5 +1,7 @@
 import type { Timestamp } from 'firebase/firestore';
 
+export type GenderGroup = 'male' | 'female' | 'other';
+
 export interface UserStamp {
   uid: string;
   name: string;
@@ -26,16 +28,10 @@ export interface AgeGroup {
   label: string;
   color: string;
   order: number;
+  gender?: GenderGroup;
 }
 
-export type EventCategory =
-  | 'Event'
-  | 'Education'
-  | 'Gathering'
-  | 'Worship'
-  | 'Youth'
-  | 'Special'
-  | 'Other';
+export type EventCategory = string;
 
 export interface ChurchEvent {
   id: string;
@@ -43,6 +39,7 @@ export interface ChurchEvent {
   category: EventCategory;
   date: string;
   location: string;
+  locationUrl?: string | null;
   description: string;
   ageGroups: AgeGroup[];
   createdBy: UserStamp;
@@ -52,6 +49,24 @@ export interface ChurchEvent {
   isArchived: boolean;
   shareCode: string;
   memberUids: string[];
+  subPageOnlyMemberUids?: string[];
+}
+
+export interface SubPage {
+  id: string;
+  eventId: string;
+  title: string;
+  location: string;
+  locationUrl?: string | null;
+  ageGroups: AgeGroup[];
+  createdBy: UserStamp;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+  updatedBy?: UserStamp | null;
+  isArchived: boolean;
+  shareCode: string;
+  memberUids: string[];
+  order: number;
 }
 
 export interface Incharge {
@@ -65,6 +80,7 @@ export interface Incharge {
   updatedAt?: Timestamp | null;
   isRemoved: boolean;
   removedBy?: UserStamp | null;
+  autoJoined?: boolean;
 }
 
 export interface Participant {

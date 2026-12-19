@@ -15,8 +15,16 @@ rules_version = '2';
 //       Firebase Auth custom claims (request.auth.token.admin == true)
 //       or require request.auth.token.email_verified == true.
 // Note: Actor maps ({uid, name, email}) intentionally include email for
-//       accountability inside active-user-only events, incharges, and
-//       participants. Users collection PII remains strictly owner/admin only.
+//       accountability inside active-user-only config, events, subpages,
+//       incharges, and participants. Users collection PII remains strictly
+//       owner/admin only.
+//
+// Collection: config/categories
+// Document ID: Fixed document ID 'categories'
+// Fields:
+//   - items: list<string> (required, max 50 items; first element non-empty string <= 80 chars if non-empty)
+//   - updatedBy: map (required, {uid, name, email?}, uid == auth.uid on create/update)
+//   - updatedAt: timestamp (required, recent on create/update)
 //
 // Collection: users/{uid}
 // Document ID: Firebase Auth UID
@@ -31,7 +39,7 @@ rules_version = '2';
 //   - removedBy: map | null (optional, {uid, name, email?, at?, removedAt?} or null)
 //   - createdAt: timestamp (required, immutable, recent on create)
 //   - lastLoginAt: timestamp (required, recent on create/change)
-//   - joinedEventIds: list<string> (optional, max 500 items)
+//   - joinedEventIds: list<string> (optional, max 500 items; first element non-empty string <= 128 chars if non-empty)
 //
 // Collection: events/{eventId}
 // Document ID: Event ID (encoded directly in share links / QR codes)
@@ -41,6 +49,7 @@ rules_version = '2';
 //   - category: string (required, 0..80 chars)
 //   - date: string (required, 0..64 chars)
 //   - location: string (required, 0..200 chars)
+//   - locationUrl: string | null (optional, null, '', or valid http/https URL <= 2048 chars)
 //   - description: string (required, 0..2000 chars)
 //   - ageGroups: list<map> (required, max 30 items; first element must be a map if non-empty)
 //   - createdBy: map (required, immutable, {uid, name, email?}, uid == auth.uid on create)
@@ -50,8 +59,28 @@ rules_version = '2';
 //   - isArchived: bool (required; only creator or admin may change)
 //   - shareCode: string (required, 0..64 chars)
 //   - memberUids: list<string> (required, max 500 items; non-creator/non-admin may only append themselves)
+//   - subPageOnlyMemberUids: list<string> (optional, max 500 items; non-creator/non-admin may only append themselves)
+//
+// Subcollection: events/{eventId}/subpages/{subPageId}
+// Document ID: Sub-page ID (encoded directly in sub-page share links / QR codes)
+// Fields:
+//   - id: string (required, == subPageId, immutable, 1..128 chars)
+//   - eventId: string (required, == eventId, immutable, 1..128 chars)
+//   - title: string (required, 1..160 chars)
+//   - location: string (required, 0..200 chars)
+//   - locationUrl: string | null (optional, null, '', or valid http/https URL <= 2048 chars)
+//   - ageGroups: list<map> (required, max 30 items; first element must be a map if non-empty)
+//   - createdBy: map (required, immutable, {uid, name, email?}, uid == auth.uid on create)
+//   - createdAt: timestamp (required, immutable, recent on create)
+//   - updatedBy: map (required, {uid, name, email?}, uid == auth.uid on create/change)
+//   - updatedAt: timestamp (required, recent on create/change)
+//   - isArchived: bool (required; only subpage creator, parent event creator, or admin may change)
+//   - shareCode: string (required, 0..64 chars)
+//   - memberUids: list<string> (required, max 500 items; non-creator/non-parent-creator/non-admin may only append themselves)
+//   - order: number (required, 0..100000)
 //
 // Subcollection: events/{eventId}/incharges/{inchargeId}
+//                events/{eventId}/subpages/{subPageId}/incharges/{inchargeId}
 // Document ID: Incharge ID
 // Fields:
 //   - id: string (required, == inchargeId, immutable, 1..128 chars)
@@ -64,8 +93,10 @@ rules_version = '2';
 //   - updatedAt: timestamp (required, recent on create/change)
 //   - isRemoved: bool (required, false on create)
 //   - removedBy: map | null (optional, {uid, name, email?, at?, removedAt?} or null; uid == auth.uid on soft-delete, null/absent on create & restore)
+//   - autoJoined: bool (optional, tags incharges auto-created on link join)
 //
 // Subcollection: events/{eventId}/participants/{participantId}
+//                events/{eventId}/subpages/{subPageId}/participants/{participantId}
 // Document ID: Participant ID
 // Fields:
 //   - id: string (required, == participantId, immutable, 1..128 chars)
@@ -112,6 +143,11 @@ service cloud.firestore {
       );
     }
 
+    function isParentEventCreator(eventId) {
+      return exists(/databases/$(database)/documents/events/$(eventId))
+        && get(/databases/$(database)/documents/events/$(eventId)).data.createdBy.uid == request.auth.uid;
+    }
+
     function isNonEmptyString(val, maxLen) {
       return val is string && val.size() > 0 && val.size() <= maxLen;
     }
@@ -131,6 +167,13 @@ service cloud.firestore {
         && url.size() > 0
         && url.size() <= 2048
         && (url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    function isValidOptionalUrl(data, fieldName) {
+      return !(fieldName in data)
+        || data[fieldName] == null
+        || data[fieldName] == ''
+        || isValidUrl(data[fieldName]);
     }
 
     function isRecent(time) {
@@ -192,17 +235,39 @@ service cloud.firestore {
       );
     }
 
-    function isValidSelfAppendMemberUids() {
-      return request.resource.data.memberUids.hasAll(resource.data.memberUids)
-        && request.resource.data.memberUids.size() <= resource.data.memberUids.size() + 1
-        && request.resource.data.memberUids.toSet()
-             .difference(resource.data.memberUids.toSet())
-             .hasOnly([request.auth.uid]);
+    function isValidSelfAppendUidList(fieldName) {
+      let existing = resource.data.get(fieldName, []);
+      let incoming = request.resource.data.get(fieldName, []);
+      return existing is list
+        && incoming is list
+        && incoming.size() <= 500
+        && incoming.hasAll(existing)
+        && incoming.size() <= existing.size() + 1
+        && incoming.toSet().difference(existing.toSet()).hasOnly([request.auth.uid]);
+    }
+
+    function isValidSelfJoin(fieldName) {
+      return affectedKeys().size() == 0
+        || (
+          affectedKeys().hasOnly([fieldName, 'updatedAt', 'updatedBy'])
+          && affectedKeys().hasAny([fieldName])
+          && isValidSelfAppendUidList(fieldName)
+        );
     }
 
     // ===============================================================
     // Domain Validators (called in BOTH create and update)
     // ===============================================================
+
+    function isValidCategoriesConfig(data) {
+      return data.keys().hasAll(['items', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['items', 'updatedBy', 'updatedAt'])
+        && data.items is list
+        && data.items.size() <= 50
+        && (data.items.size() == 0 || isNonEmptyString(data.items[0], 80))
+        && isValidActorMap(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
 
     function isValidUser(data, uid) {
       return data.keys().hasAll([
@@ -228,6 +293,7 @@ service cloud.firestore {
         && (!('joinedEventIds' in data) || (
           data.joinedEventIds is list
           && data.joinedEventIds.size() <= 500
+          && (data.joinedEventIds.size() == 0 || isNonEmptyString(data.joinedEventIds[0], 128))
         ));
     }
 
@@ -238,9 +304,10 @@ service cloud.firestore {
           'isArchived', 'shareCode', 'memberUids'
         ])
         && data.keys().hasOnly([
-          'id', 'title', 'category', 'date', 'location', 'description',
-          'ageGroups', 'createdBy', 'createdAt', 'updatedAt', 'updatedBy',
-          'isArchived', 'shareCode', 'memberUids'
+          'id', 'title', 'category', 'date', 'location', 'locationUrl',
+          'description', 'ageGroups', 'createdBy', 'createdAt', 'updatedAt',
+          'updatedBy', 'isArchived', 'shareCode', 'memberUids',
+          'subPageOnlyMemberUids'
         ])
         && isNonEmptyString(data.id, 128)
         && data.id == eventId
@@ -248,6 +315,7 @@ service cloud.firestore {
         && isBoundedString(data.category, 80)
         && isBoundedString(data.date, 64)
         && isBoundedString(data.location, 200)
+        && isValidOptionalUrl(data, 'locationUrl')
         && isBoundedString(data.description, 2000)
         && data.ageGroups is list
         && data.ageGroups.size() <= 30
@@ -259,7 +327,48 @@ service cloud.firestore {
         && data.isArchived is bool
         && isBoundedString(data.shareCode, 64)
         && data.memberUids is list
-        && data.memberUids.size() <= 500;
+        && data.memberUids.size() <= 500
+        && (data.memberUids.size() == 0 || isNonEmptyString(data.memberUids[0], 128))
+        && (!('subPageOnlyMemberUids' in data) || (
+          data.subPageOnlyMemberUids is list
+          && data.subPageOnlyMemberUids.size() <= 500
+          && (data.subPageOnlyMemberUids.size() == 0 || isNonEmptyString(data.subPageOnlyMemberUids[0], 128))
+        ));
+    }
+
+    function isValidSubPage(data, eventId, subPageId) {
+      return data.keys().hasAll([
+          'id', 'eventId', 'title', 'location', 'ageGroups',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt',
+          'isArchived', 'shareCode', 'memberUids', 'order'
+        ])
+        && data.keys().hasOnly([
+          'id', 'eventId', 'title', 'location', 'locationUrl', 'ageGroups',
+          'createdBy', 'createdAt', 'updatedBy', 'updatedAt',
+          'isArchived', 'shareCode', 'memberUids', 'order'
+        ])
+        && isNonEmptyString(data.id, 128)
+        && data.id == subPageId
+        && isNonEmptyString(data.eventId, 128)
+        && data.eventId == eventId
+        && isNonEmptyString(data.title, 160)
+        && isBoundedString(data.location, 200)
+        && isValidOptionalUrl(data, 'locationUrl')
+        && data.ageGroups is list
+        && data.ageGroups.size() <= 30
+        && (data.ageGroups.size() == 0 || data.ageGroups[0] is map)
+        && isValidActorMap(data.createdBy)
+        && data.createdAt is timestamp
+        && isValidActorMap(data.updatedBy)
+        && data.updatedAt is timestamp
+        && data.isArchived is bool
+        && isBoundedString(data.shareCode, 64)
+        && data.memberUids is list
+        && data.memberUids.size() <= 500
+        && (data.memberUids.size() == 0 || isNonEmptyString(data.memberUids[0], 128))
+        && data.order is number
+        && data.order >= 0
+        && data.order <= 100000;
     }
 
     function isValidIncharge(data, inchargeId) {
@@ -269,7 +378,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'name', 'notes', 'order', 'createdBy',
-          'createdAt', 'updatedBy', 'updatedAt', 'isRemoved', 'removedBy'
+          'createdAt', 'updatedBy', 'updatedAt', 'isRemoved', 'removedBy',
+          'autoJoined'
         ])
         && isNonEmptyString(data.id, 128)
         && data.id == inchargeId
@@ -283,7 +393,8 @@ service cloud.firestore {
         && isValidActorMap(data.updatedBy)
         && data.updatedAt is timestamp
         && data.isRemoved is bool
-        && (!('removedBy' in data) || isValidRemovalMap(data.removedBy));
+        && (!('removedBy' in data) || isValidRemovalMap(data.removedBy))
+        && (!('autoJoined' in data) || data.autoJoined is bool);
     }
 
     function isValidParticipant(data, participantId) {
@@ -307,6 +418,27 @@ service cloud.firestore {
         && data.updatedAt is timestamp
         && data.isRemoved is bool
         && (!('removedBy' in data) || isValidRemovalMap(data.removedBy));
+    }
+
+    // ===============================================================
+    // config/categories
+    // Global customizable event categories managed by active users.
+    // Only admin can delete the document.
+    // ===============================================================
+    match /config/categories {
+      allow read: if isActiveUser();
+
+      allow create: if isActiveUser()
+        && isValidCategoriesConfig(request.resource.data)
+        && request.resource.data.updatedBy.uid == request.auth.uid
+        && isRecent(request.resource.data.updatedAt);
+
+      allow update: if isActiveUser()
+        && isValidCategoriesConfig(request.resource.data)
+        && request.resource.data.updatedBy.uid == request.auth.uid
+        && isRecent(request.resource.data.updatedAt);
+
+      allow delete: if isAdmin();
     }
 
     // ===============================================================
@@ -355,21 +487,26 @@ service cloud.firestore {
     // ===============================================================
     // events/{eventId}
     // Active users can open an event by ID (for shared links / QR),
-    // create events, self-join via memberUids, and collaborate on
-    // counting metadata once joined. Only creator or admin can
-    // archive, remove members, or delete the event.
+    // create events, self-join via memberUids or subPageOnlyMemberUids,
+    // and collaborate on counting metadata once joined as full member.
+    // Only creator or admin can archive, remove members, or delete.
     // ===============================================================
     match /events/{eventId} {
       allow get: if isActiveUser();
 
       // Aligned with queries:
       //   - where('memberUids', 'array-contains', auth.uid)
+      //   - where('subPageOnlyMemberUids', 'array-contains', auth.uid)
       //   - where('createdBy.uid', '==', auth.uid)
       //   - admin full listing
       allow list: if isActiveUser() && (
         isAdmin()
         || resource.data.createdBy.uid == request.auth.uid
         || request.auth.uid in resource.data.memberUids
+        || (
+          'subPageOnlyMemberUids' in resource.data
+          && request.auth.uid in resource.data.subPageOnlyMemberUids
+        )
       );
 
       allow create: if isActiveUser()
@@ -392,11 +529,10 @@ service cloud.firestore {
         )
         && (
           // Self-join via share link / QR (only adds current user to memberUids)
-          (
-            affectedKeys().hasOnly(['memberUids', 'updatedAt', 'updatedBy'])
-            && isValidSelfAppendMemberUids()
-          )
-          // Collaborative edit by existing member, creator, or admin
+          isValidSelfJoin('memberUids')
+          // Self-join via sub-page link (only adds current user to subPageOnlyMemberUids)
+          || isValidSelfJoin('subPageOnlyMemberUids')
+          // Collaborative edit by existing full member, creator, or admin
           || (
             (
               isAdmin()
@@ -412,7 +548,13 @@ service cloud.firestore {
               isAdmin()
               || resource.data.createdBy.uid == request.auth.uid
               || !affectedKeys().hasAny(['memberUids'])
-              || isValidSelfAppendMemberUids()
+              || isValidSelfAppendUidList('memberUids')
+            )
+            && (
+              isAdmin()
+              || resource.data.createdBy.uid == request.auth.uid
+              || !affectedKeys().hasAny(['subPageOnlyMemberUids'])
+              || isValidSelfAppendUidList('subPageOnlyMemberUids')
             )
           )
         );
@@ -484,6 +626,129 @@ service cloud.firestore {
           && isValidSoftDeleteTransition();
 
         allow delete: if isAdmin();
+      }
+
+      // =============================================================
+      // events/{eventId}/subpages/{subPageId}
+      // Active users can read (UI scopes sub-page-only members),
+      // create (requires existing parent event), self-join via
+      // memberUids, and collaboratively edit title/location/ageGroups.
+      // Only subpage creator, parent event creator, or admin can
+      // archive, remove members, or delete the sub-page.
+      // =============================================================
+      match /subpages/{subPageId} {
+        allow read: if isActiveUser();
+
+        allow create: if isActiveUser()
+          && isValidSubPage(request.resource.data, eventId, subPageId)
+          && request.resource.data.createdBy.uid == request.auth.uid
+          && request.resource.data.updatedBy.uid == request.auth.uid
+          && isRecent(request.resource.data.createdAt)
+          && isRecent(request.resource.data.updatedAt)
+          && exists(/databases/$(database)/documents/events/$(eventId));
+
+        allow update: if isActiveUser()
+          && isValidSubPage(request.resource.data, eventId, subPageId)
+          && areImmutableFieldsUnchanged(['id', 'eventId', 'createdBy', 'createdAt'])
+          && (
+            !affectedKeys().hasAny(['updatedBy'])
+            || request.resource.data.updatedBy.uid == request.auth.uid
+          )
+          && (
+            !affectedKeys().hasAny(['updatedAt'])
+            || isRecent(request.resource.data.updatedAt)
+          )
+          && (
+            // Self-join via sub-page share link / QR
+            isValidSelfJoin('memberUids')
+            // Collaborative edit by active user (archive & member removal restricted)
+            || (
+              (
+                isAdmin()
+                || resource.data.createdBy.uid == request.auth.uid
+                || !affectedKeys().hasAny(['isArchived'])
+                || isParentEventCreator(eventId)
+              )
+              && (
+                isAdmin()
+                || resource.data.createdBy.uid == request.auth.uid
+                || !affectedKeys().hasAny(['memberUids'])
+                || isValidSelfAppendUidList('memberUids')
+                || isParentEventCreator(eventId)
+              )
+            )
+          );
+
+        allow delete: if isActiveUser()
+          && (
+            isAdmin()
+            || resource.data.createdBy.uid == request.auth.uid
+            || isParentEventCreator(eventId)
+          );
+
+        // ===========================================================
+        // events/{eventId}/subpages/{subPageId}/incharges/{inchargeId}
+        // Same rules & validator as parent event incharges.
+        // ===========================================================
+        match /incharges/{inchargeId} {
+          allow read: if isActiveUser();
+
+          allow create: if isActiveUser()
+            && isValidIncharge(request.resource.data, inchargeId)
+            && request.resource.data.createdBy.uid == request.auth.uid
+            && request.resource.data.updatedBy.uid == request.auth.uid
+            && isRecent(request.resource.data.createdAt)
+            && isRecent(request.resource.data.updatedAt)
+            && request.resource.data.isRemoved == false
+            && (!('removedBy' in request.resource.data) || request.resource.data.removedBy == null);
+
+          allow update: if isActiveUser()
+            && isValidIncharge(request.resource.data, inchargeId)
+            && areImmutableFieldsUnchanged(['id', 'createdBy', 'createdAt'])
+            && (
+              !affectedKeys().hasAny(['updatedBy'])
+              || request.resource.data.updatedBy.uid == request.auth.uid
+            )
+            && (
+              !affectedKeys().hasAny(['updatedAt'])
+              || isRecent(request.resource.data.updatedAt)
+            )
+            && isValidSoftDeleteTransition();
+
+          allow delete: if isAdmin();
+        }
+
+        // ===========================================================
+        // events/{eventId}/subpages/{subPageId}/participants/{participantId}
+        // Same rules & validator as parent event participants.
+        // ===========================================================
+        match /participants/{participantId} {
+          allow read: if isActiveUser();
+
+          allow create: if isActiveUser()
+            && isValidParticipant(request.resource.data, participantId)
+            && request.resource.data.createdBy.uid == request.auth.uid
+            && request.resource.data.updatedBy.uid == request.auth.uid
+            && isRecent(request.resource.data.createdAt)
+            && isRecent(request.resource.data.updatedAt)
+            && request.resource.data.isRemoved == false
+            && (!('removedBy' in request.resource.data) || request.resource.data.removedBy == null);
+
+          allow update: if isActiveUser()
+            && isValidParticipant(request.resource.data, participantId)
+            && areImmutableFieldsUnchanged(['id', 'createdBy', 'createdAt'])
+            && (
+              !affectedKeys().hasAny(['updatedBy'])
+              || request.resource.data.updatedBy.uid == request.auth.uid
+            )
+            && (
+              !affectedKeys().hasAny(['updatedAt'])
+              || isRecent(request.resource.data.updatedAt)
+            )
+            && isValidSoftDeleteTransition();
+
+          allow delete: if isAdmin();
+        }
       }
     }
 

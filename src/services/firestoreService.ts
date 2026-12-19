@@ -4,12 +4,15 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
+  query,
   serverTimestamp,
   setDoc,
   Timestamp,
   updateDoc,
+  where,
 } from 'firebase/firestore';
-import type { User } from 'firebase/auth';
+import { updateProfile, type User } from 'firebase/auth';
 import { db, isAdminEmail } from '../firebase';
 import type {
   AgeGroup,
@@ -18,6 +21,7 @@ import type {
   EventCategory,
   Incharge,
   Participant,
+  SubPage,
   UserStamp,
 } from '../types';
 import { DEFAULT_AGE_GROUPS } from '../utils/defaults';
@@ -30,6 +34,24 @@ export function buildUserStamp(user: User, displayNameOverride?: string): UserSt
       (user.email ? user.email.split('@')[0] : 'Member'),
     email: (user.email || '').toLowerCase(),
   };
+}
+
+function getInchargesCol(eventId: string, subPageId?: string | null) {
+  return subPageId
+    ? collection(db, 'events', eventId, 'subpages', subPageId, 'incharges')
+    : collection(db, 'events', eventId, 'incharges');
+}
+
+function getParticipantsCol(eventId: string, subPageId?: string | null) {
+  return subPageId
+    ? collection(db, 'events', eventId, 'subpages', subPageId, 'participants')
+    : collection(db, 'events', eventId, 'participants');
+}
+
+function getScopeDocRef(eventId: string, subPageId?: string | null) {
+  return subPageId
+    ? doc(db, 'events', eventId, 'subpages', subPageId)
+    : doc(db, 'events', eventId);
 }
 
 export async function syncUserProfile(
@@ -97,6 +119,29 @@ export async function syncUserProfile(
   };
 }
 
+export async function updateUserDisplayName(user: User, newName: string) {
+  const trimmed = newName.trim();
+  if (!trimmed) return;
+  await updateProfile(user, { displayName: trimmed }).catch(() => {});
+  await updateDoc(doc(db, 'users', user.uid), {
+    displayName: trimmed,
+  });
+}
+
+// Global Categories
+export async function saveGlobalCategories(user: User, items: string[]) {
+  const cleaned = items
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 50);
+  await setDoc(doc(db, 'config', 'categories'), {
+    items: cleaned,
+    updatedBy: buildUserStamp(user),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+// Events
 export async function createEvent(
   user: User,
   payload: {
@@ -104,12 +149,14 @@ export async function createEvent(
     category: EventCategory;
     date: string;
     location: string;
+    locationUrl?: string | null;
     description: string;
-  }
+  },
+  displayNameOverride?: string
 ): Promise<string> {
   const eventsRef = collection(db, 'events');
   const docRef = doc(eventsRef);
-  const stamp = buildUserStamp(user);
+  const stamp = buildUserStamp(user, displayNameOverride);
   const shareCode = Math.random().toString(36).slice(2, 8).toUpperCase();
   await setDoc(docRef, {
     id: docRef.id,
@@ -117,6 +164,7 @@ export async function createEvent(
     category: payload.category,
     date: payload.date,
     location: payload.location.trim(),
+    locationUrl: payload.locationUrl?.trim() || null,
     description: payload.description.trim(),
     ageGroups: DEFAULT_AGE_GROUPS.map((g) => ({ ...g })),
     createdBy: stamp,
@@ -126,6 +174,7 @@ export async function createEvent(
     isArchived: false,
     shareCode,
     memberUids: [user.uid],
+    subPageOnlyMemberUids: [],
   });
   return docRef.id;
 }
@@ -133,12 +182,20 @@ export async function createEvent(
 export async function updateEventMetadata(
   eventId: string,
   user: User,
-  payload: Partial<Pick<ChurchEvent, 'title' | 'category' | 'date' | 'location' | 'description' | 'isArchived'>>
+  payload: Partial<
+    Pick<
+      ChurchEvent,
+      'title' | 'category' | 'date' | 'location' | 'locationUrl' | 'description' | 'isArchived'
+    >
+  >,
+  displayNameOverride?: string
 ) {
   const ref = doc(db, 'events', eventId);
+  const clean: Record<string, unknown> = { ...payload };
+  if ('locationUrl' in clean && !clean.locationUrl) clean.locationUrl = null;
   await updateDoc(ref, {
-    ...payload,
-    updatedBy: buildUserStamp(user),
+    ...clean,
+    updatedBy: buildUserStamp(user, displayNameOverride),
     updatedAt: serverTimestamp(),
   });
 }
@@ -146,42 +203,167 @@ export async function updateEventMetadata(
 export async function updateEventAgeGroups(
   eventId: string,
   user: User,
-  ageGroups: AgeGroup[]
+  ageGroups: AgeGroup[],
+  subPageId?: string | null,
+  displayNameOverride?: string
 ) {
-  const ref = doc(db, 'events', eventId);
+  const ref = getScopeDocRef(eventId, subPageId);
   const normalized = ageGroups.map((g, idx) => ({ ...g, order: idx }));
   await updateDoc(ref, {
     ageGroups: normalized,
-    updatedBy: buildUserStamp(user),
+    updatedBy: buildUserStamp(user, displayNameOverride),
     updatedAt: serverTimestamp(),
   });
 }
 
-export async function joinEventAsMember(eventId: string, user: User) {
+export async function joinEventAsMember(
+  eventId: string,
+  user: User,
+  displayNameOverride?: string
+) {
   const ref = doc(db, 'events', eventId);
   await updateDoc(ref, {
     memberUids: arrayUnion(user.uid),
   });
-  const userRef = doc(db, 'users', user.uid);
-  await updateDoc(userRef, {
+  await updateDoc(doc(db, 'users', user.uid), {
     joinedEventIds: arrayUnion(eventId),
   }).catch(() => {});
+  await ensureAutoIncharge(eventId, user, displayNameOverride, null);
+}
+
+export async function joinSubPageAsMember(
+  eventId: string,
+  subPageId: string,
+  user: User,
+  parentAlreadyFullMember: boolean,
+  displayNameOverride?: string
+) {
+  const subRef = doc(db, 'events', eventId, 'subpages', subPageId);
+  await updateDoc(subRef, {
+    memberUids: arrayUnion(user.uid),
+  });
+  if (!parentAlreadyFullMember) {
+    await updateDoc(doc(db, 'events', eventId), {
+      subPageOnlyMemberUids: arrayUnion(user.uid),
+    }).catch(() => {});
+  }
+  await updateDoc(doc(db, 'users', user.uid), {
+    joinedEventIds: arrayUnion(eventId),
+  }).catch(() => {});
+  await ensureAutoIncharge(eventId, user, displayNameOverride, subPageId);
+}
+
+// Automatically add a joining user as an Incharge row (once per scope)
+export async function ensureAutoIncharge(
+  eventId: string,
+  user: User,
+  displayNameOverride?: string,
+  subPageId?: string | null
+) {
+  try {
+    const colRef = getInchargesCol(eventId, subPageId);
+    const q = query(colRef, where('createdBy.uid', '==', user.uid));
+    const existing = await getDocs(q);
+    if (!existing.empty) return;
+    const allSnap = await getDocs(colRef);
+    const stamp = buildUserStamp(user, displayNameOverride);
+    const docRef = doc(colRef);
+    await setDoc(docRef, {
+      id: docRef.id,
+      name: stamp.name,
+      notes: '',
+      order: allSnap.size,
+      createdBy: stamp,
+      createdAt: serverTimestamp(),
+      updatedBy: stamp,
+      updatedAt: serverTimestamp(),
+      isRemoved: false,
+      removedBy: null,
+      autoJoined: true,
+    });
+  } catch {
+    // Non-fatal if offline or raced
+  }
 }
 
 export async function deleteEventPermanently(eventId: string) {
   await deleteDoc(doc(db, 'events', eventId));
 }
 
+// SubPages
+export async function createSubPage(
+  eventId: string,
+  user: User,
+  payload: {
+    title: string;
+    location: string;
+    locationUrl?: string | null;
+    ageGroups: AgeGroup[];
+    order: number;
+  },
+  displayNameOverride?: string
+): Promise<string> {
+  const colRef = collection(db, 'events', eventId, 'subpages');
+  const docRef = doc(colRef);
+  const stamp = buildUserStamp(user, displayNameOverride);
+  const shareCode = Math.random().toString(36).slice(2, 8).toUpperCase();
+  const baseGroups =
+    payload.ageGroups && payload.ageGroups.length > 0
+      ? payload.ageGroups.map((g, i) => ({ ...g, order: i }))
+      : DEFAULT_AGE_GROUPS.map((g) => ({ ...g }));
+
+  await setDoc(docRef, {
+    id: docRef.id,
+    eventId,
+    title: payload.title.trim(),
+    location: payload.location.trim(),
+    locationUrl: payload.locationUrl?.trim() || null,
+    ageGroups: baseGroups,
+    createdBy: stamp,
+    createdAt: serverTimestamp(),
+    updatedBy: stamp,
+    updatedAt: serverTimestamp(),
+    isArchived: false,
+    shareCode,
+    memberUids: [user.uid],
+    order: payload.order,
+  });
+  return docRef.id;
+}
+
+export async function updateSubPageMetadata(
+  eventId: string,
+  subPageId: string,
+  user: User,
+  payload: Partial<Pick<SubPage, 'title' | 'location' | 'locationUrl' | 'isArchived'>>,
+  displayNameOverride?: string
+) {
+  const clean: Record<string, unknown> = { ...payload };
+  if ('locationUrl' in clean && !clean.locationUrl) clean.locationUrl = null;
+  await updateDoc(doc(db, 'events', eventId, 'subpages', subPageId), {
+    ...clean,
+    updatedBy: buildUserStamp(user, displayNameOverride),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function deleteSubPagePermanently(eventId: string, subPageId: string) {
+  await deleteDoc(doc(db, 'events', eventId, 'subpages', subPageId));
+}
+
+// Incharges (Main OR SubPage scope)
 export async function addIncharge(
   eventId: string,
   user: User,
   name: string,
   notes: string,
-  nextOrder: number
+  nextOrder: number,
+  subPageId?: string | null,
+  displayNameOverride?: string
 ): Promise<string> {
-  const colRef = collection(db, 'events', eventId, 'incharges');
+  const colRef = getInchargesCol(eventId, subPageId);
   const docRef = doc(colRef);
-  const stamp = buildUserStamp(user);
+  const stamp = buildUserStamp(user, displayNameOverride);
   await setDoc(docRef, {
     id: docRef.id,
     name: name.trim(),
@@ -194,7 +376,7 @@ export async function addIncharge(
     isRemoved: false,
     removedBy: null,
   });
-  await updateDoc(doc(db, 'events', eventId), {
+  await updateDoc(getScopeDocRef(eventId, subPageId), {
     updatedBy: stamp,
     updatedAt: serverTimestamp(),
     memberUids: arrayUnion(user.uid),
@@ -207,10 +389,12 @@ export async function updateIncharge(
   inchargeId: string,
   user: User,
   name: string,
-  notes: string
+  notes: string,
+  subPageId?: string | null,
+  displayNameOverride?: string
 ) {
-  const stamp = buildUserStamp(user);
-  await updateDoc(doc(db, 'events', eventId, 'incharges', inchargeId), {
+  const stamp = buildUserStamp(user, displayNameOverride);
+  await updateDoc(doc(getInchargesCol(eventId, subPageId), inchargeId), {
     name: name.trim(),
     notes: notes.trim(),
     updatedBy: stamp,
@@ -222,28 +406,33 @@ export async function setInchargeRemoved(
   eventId: string,
   inchargeId: string,
   user: User,
-  removed: boolean
+  removed: boolean,
+  subPageId?: string | null,
+  displayNameOverride?: string
 ) {
-  const stamp: UserStamp = { ...buildUserStamp(user), at: Timestamp.now() };
-  await updateDoc(doc(db, 'events', eventId, 'incharges', inchargeId), {
+  const stamp: UserStamp = { ...buildUserStamp(user, displayNameOverride), at: Timestamp.now() };
+  await updateDoc(doc(getInchargesCol(eventId, subPageId), inchargeId), {
     isRemoved: removed,
     removedBy: removed ? stamp : null,
-    updatedBy: buildUserStamp(user),
+    updatedBy: buildUserStamp(user, displayNameOverride),
     updatedAt: serverTimestamp(),
   });
 }
 
+// Participants (Main OR SubPage scope)
 export async function addParticipant(
   eventId: string,
   user: User,
   inchargeId: string,
   ageGroupId: string,
   name: string,
-  note = ''
+  note = '',
+  subPageId?: string | null,
+  displayNameOverride?: string
 ): Promise<string> {
-  const colRef = collection(db, 'events', eventId, 'participants');
+  const colRef = getParticipantsCol(eventId, subPageId);
   const docRef = doc(colRef);
-  const stamp = buildUserStamp(user);
+  const stamp = buildUserStamp(user, displayNameOverride);
   await setDoc(docRef, {
     id: docRef.id,
     inchargeId,
@@ -257,7 +446,7 @@ export async function addParticipant(
     isRemoved: false,
     removedBy: null,
   });
-  await updateDoc(doc(db, 'events', eventId), {
+  await updateDoc(getScopeDocRef(eventId, subPageId), {
     updatedBy: stamp,
     updatedAt: serverTimestamp(),
     memberUids: arrayUnion(user.uid),
@@ -271,9 +460,11 @@ export async function updateParticipant(
   user: User,
   name: string,
   note = '',
-  ageGroupId?: string
+  ageGroupId?: string,
+  subPageId?: string | null,
+  displayNameOverride?: string
 ) {
-  const stamp = buildUserStamp(user);
+  const stamp = buildUserStamp(user, displayNameOverride);
   const payload: Record<string, unknown> = {
     name: name.trim(),
     note: note.trim(),
@@ -281,20 +472,22 @@ export async function updateParticipant(
     updatedAt: serverTimestamp(),
   };
   if (ageGroupId) payload.ageGroupId = ageGroupId;
-  await updateDoc(doc(db, 'events', eventId, 'participants', participantId), payload);
+  await updateDoc(doc(getParticipantsCol(eventId, subPageId), participantId), payload);
 }
 
 export async function setParticipantRemoved(
   eventId: string,
   participantId: string,
   user: User,
-  removed: boolean
+  removed: boolean,
+  subPageId?: string | null,
+  displayNameOverride?: string
 ) {
-  const stamp: UserStamp = { ...buildUserStamp(user), at: Timestamp.now() };
-  await updateDoc(doc(db, 'events', eventId, 'participants', participantId), {
+  const stamp: UserStamp = { ...buildUserStamp(user, displayNameOverride), at: Timestamp.now() };
+  await updateDoc(doc(getParticipantsCol(eventId, subPageId), participantId), {
     isRemoved: removed,
     removedBy: removed ? stamp : null,
-    updatedBy: buildUserStamp(user),
+    updatedBy: buildUserStamp(user, displayNameOverride),
     updatedAt: serverTimestamp(),
   });
 }
@@ -315,4 +508,4 @@ export async function adminDeleteUserRecord(targetUid: string) {
   await deleteDoc(doc(db, 'users', targetUid));
 }
 
-export type { Incharge, Participant };
+export type { Incharge, Participant, SubPage };

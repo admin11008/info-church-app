@@ -75,6 +75,32 @@ export function todayIso(): string {
   return `${y}-${m}-${d}`;
 }
 
-export function buildEventShareUrl(eventId: string): string {
-  return `${window.location.origin}/event/${encodeURIComponent(eventId)}`;
+export function buildEventShareUrl(eventId: string, subPageId?: string | null): string {
+  const base = `${window.location.origin}/event/${encodeURIComponent(eventId)}`;
+  return subPageId ? `${base}/sub/${encodeURIComponent(subPageId)}` : base;
+}
+
+export function parseShareRoute(raw: string): { eventId: string; subPageId: string | null } | null {
+  const text = raw.trim();
+  if (!text) return null;
+  const subMatch = text.match(/\/event\/([^/?#]+)\/sub\/([^/?#]+)/);
+  if (subMatch) {
+    return {
+      eventId: decodeURIComponent(subMatch[1]),
+      subPageId: decodeURIComponent(subMatch[2]),
+    };
+  }
+  const evMatch = text.match(/\/event\/([^/?#]+)/);
+  if (evMatch) {
+    return {
+      eventId: decodeURIComponent(evMatch[1]),
+      subPageId: null,
+    };
+  }
+  const cleaned = text.replace(/[^a-zA-Z0-9_-]/g, '');
+  return cleaned ? { eventId: cleaned, subPageId: null } : null;
+}
+
+export function buildMapsSearchUrl(location: string): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location)}`;
 }

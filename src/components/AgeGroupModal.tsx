@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, Check, Pencil, Plus, Trash2, X, Layers, AlertTriangle } from 'lucide-react';
-import type { AgeGroup } from '../types';
-import { AGE_GROUP_PALETTE, makeSlug } from '../utils/defaults';
+import type { AgeGroup, GenderGroup } from '../types';
+import { AGE_GROUP_PALETTE, inferGenderFromGroup, makeSlug } from '../utils/defaults';
 
 interface AgeGroupModalProps {
   open: boolean;
+  title?: string;
   ageGroups: AgeGroup[];
   countsByGroup: Record<string, number>;
   onSave: (groups: AgeGroup[]) => Promise<void>;
@@ -13,19 +14,24 @@ interface AgeGroupModalProps {
 
 export function AgeGroupModal({
   open,
+  title = 'Manage Age Groups',
   ageGroups,
   countsByGroup,
   onSave,
   onClose,
 }: AgeGroupModalProps) {
   const [draft, setDraft] = useState<AgeGroup[]>(() =>
-    [...ageGroups].sort((a, b) => a.order - b.order)
+    [...ageGroups]
+      .sort((a, b) => a.order - b.order)
+      .map((g) => ({ ...g, gender: inferGenderFromGroup(g) }))
   );
   const [newLabel, setNewLabel] = useState('');
   const [newColor, setNewColor] = useState(AGE_GROUP_PALETTE[0]);
+  const [newGender, setNewGender] = useState<GenderGroup>('other');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingLabel, setEditingLabel] = useState('');
   const [editingColor, setEditingColor] = useState(AGE_GROUP_PALETTE[0]);
+  const [editingGender, setEditingGender] = useState<GenderGroup>('other');
   const [saving, setSaving] = useState(false);
 
   if (!open) return null;
@@ -33,6 +39,8 @@ export function AgeGroupModal({
   const handleAdd = () => {
     const trimmed = newLabel.trim();
     if (!trimmed) return;
+    const autoGender =
+      newGender !== 'other' ? newGender : inferGenderFromGroup({ label: trimmed });
     setDraft((prev) => [
       ...prev,
       {
@@ -40,9 +48,11 @@ export function AgeGroupModal({
         label: trimmed,
         color: newColor,
         order: prev.length,
+        gender: autoGender,
       },
     ]);
     setNewLabel('');
+    setNewGender('other');
     const nextIdx = (AGE_GROUP_PALETTE.indexOf(newColor) + 1) % AGE_GROUP_PALETTE.length;
     setNewColor(AGE_GROUP_PALETTE[nextIdx]);
   };
@@ -51,13 +61,16 @@ export function AgeGroupModal({
     setEditingId(g.id);
     setEditingLabel(g.label);
     setEditingColor(g.color);
+    setEditingGender(inferGenderFromGroup(g));
   };
 
   const commitEdit = () => {
     if (!editingId || !editingLabel.trim()) return;
     setDraft((prev) =>
       prev.map((g) =>
-        g.id === editingId ? { ...g, label: editingLabel.trim(), color: editingColor } : g
+        g.id === editingId
+          ? { ...g, label: editingLabel.trim(), color: editingColor, gender: editingGender }
+          : g
       )
     );
     setEditingId(null);
@@ -93,31 +106,30 @@ export function AgeGroupModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg rounded-3xl bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh] animate-scale-in"
+        className="w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh] animate-scale-in"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 shrink-0">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center">
-              <Layers className="w-5 h-5" />
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 shrink-0">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center">
+              <Layers className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="font-display text-base font-bold text-slate-900">Manage Age Groups</h3>
-              <p className="text-xs text-slate-500">Add, rename, reorder, or remove categories</p>
+              <h3 className="font-display text-sm font-bold text-slate-900">{title}</h3>
+              <p className="text-[11px] text-slate-500">Add, rename, tag Male/Female, reorder, or remove</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="rounded-full p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition cursor-pointer"
+            className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition cursor-pointer"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-6 overflow-y-auto space-y-5 custom-scroll">
+        <div className="p-4 overflow-y-auto space-y-3.5 custom-scroll">
           {/* Add new group */}
-          <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-4 space-y-3">
-            <p className="text-xs font-semibold text-slate-700">Add New Age Group</p>
+          <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 space-y-2.5">
             <div className="flex gap-2">
               <input
                 type="text"
@@ -129,16 +141,25 @@ export function AgeGroupModal({
                     handleAdd();
                   }
                 }}
-                placeholder="e.g. Senior Citizens, Volunteers..."
-                className="flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
+                placeholder="New age group (e.g. Senior Male)..."
+                className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm outline-none focus:border-blue-600"
               />
+              <select
+                value={newGender}
+                onChange={(e) => setNewGender(e.target.value as GenderGroup)}
+                className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 outline-none"
+              >
+                <option value="other">Other</option>
+                <option value="male">Male</option>
+                <option value="female">Female</option>
+              </select>
               <button
                 type="button"
                 onClick={handleAdd}
                 disabled={!newLabel.trim()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-40 text-white px-4 py-2.5 text-xs font-semibold transition cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-40 text-white px-3 py-2 text-xs font-semibold cursor-pointer shrink-0"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-3.5 h-3.5" />
                 Add
               </button>
             </div>
@@ -148,51 +169,62 @@ export function AgeGroupModal({
                   key={c}
                   type="button"
                   onClick={() => setNewColor(c)}
-                  className={`w-6 h-6 rounded-full transition cursor-pointer ${
+                  className={`w-5 h-5 rounded-full transition cursor-pointer ${
                     newColor === c ? 'ring-2 ring-offset-2 ring-slate-800 scale-110' : 'hover:scale-105'
                   }`}
                   style={{ backgroundColor: c }}
-                  aria-label={`Color ${c}`}
                 />
               ))}
             </div>
           </div>
 
           {/* Current groups */}
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             {draft.map((g, idx) => {
               const count = countsByGroup[g.id] || 0;
               const isEditing = editingId === g.id;
+              const gGender = inferGenderFromGroup(g);
               return (
                 <div
                   key={g.id}
-                  className="flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-white p-3"
+                  className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2"
                 >
                   <span
-                    className="w-3.5 h-3.5 rounded-full shrink-0"
+                    className="w-3 h-3 rounded-full shrink-0"
                     style={{ backgroundColor: isEditing ? editingColor : g.color }}
                   />
 
                   {isEditing ? (
-                    <div className="flex-1 flex flex-col gap-2 min-w-0">
-                      <input
-                        type="text"
-                        value={editingLabel}
-                        onChange={(e) => setEditingLabel(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') commitEdit();
-                          if (e.key === 'Escape') setEditingId(null);
-                        }}
-                        autoFocus
-                        className="w-full rounded-lg border border-blue-400 px-2.5 py-1.5 text-sm outline-none focus:ring-2 focus:ring-blue-500/20"
-                      />
+                    <div className="flex-1 flex flex-col gap-1.5 min-w-0">
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={editingLabel}
+                          onChange={(e) => setEditingLabel(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') commitEdit();
+                            if (e.key === 'Escape') setEditingId(null);
+                          }}
+                          autoFocus
+                          className="flex-1 rounded-lg border border-blue-400 px-2 py-1 text-xs outline-none"
+                        />
+                        <select
+                          value={editingGender}
+                          onChange={(e) => setEditingGender(e.target.value as GenderGroup)}
+                          className="rounded-lg border border-slate-200 px-2 py-1 text-xs bg-white outline-none"
+                        >
+                          <option value="other">Other</option>
+                          <option value="male">Male</option>
+                          <option value="female">Female</option>
+                        </select>
+                      </div>
                       <div className="flex items-center gap-1 flex-wrap">
                         {AGE_GROUP_PALETTE.map((c) => (
                           <button
                             key={c}
                             type="button"
                             onClick={() => setEditingColor(c)}
-                            className={`w-5 h-5 rounded-full cursor-pointer ${
+                            className={`w-4 h-4 rounded-full cursor-pointer ${
                               editingColor === c ? 'ring-2 ring-offset-1 ring-slate-800' : ''
                             }`}
                             style={{ backgroundColor: c }}
@@ -201,11 +233,24 @@ export function AgeGroupModal({
                       </div>
                     </div>
                   ) : (
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-semibold text-slate-900 truncate">{g.label}</p>
-                      <p className="text-[11px] text-slate-500 tabular-nums">
-                        {count} active participant{count === 1 ? '' : 's'}
+                    <div className="flex-1 min-w-0 flex items-center gap-2">
+                      <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
+                        {g.label}
                       </p>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[9.5px] font-bold uppercase ${
+                          gGender === 'male'
+                            ? 'bg-sky-100 text-sky-800'
+                            : gGender === 'female'
+                              ? 'bg-pink-100 text-pink-800'
+                              : 'bg-slate-100 text-slate-500'
+                        }`}
+                      >
+                        {gGender}
+                      </span>
+                      <span className="text-[10.5px] text-slate-400 tabular-nums ml-auto">
+                        {count}
+                      </span>
                     </div>
                   )}
 
@@ -213,41 +258,36 @@ export function AgeGroupModal({
                     {isEditing ? (
                       <button
                         onClick={commitEdit}
-                        className="p-2 rounded-lg text-emerald-700 bg-emerald-50 hover:bg-emerald-100 cursor-pointer"
-                        title="Save"
+                        className="p-1.5 rounded-lg text-emerald-700 bg-emerald-50 hover:bg-emerald-100 cursor-pointer"
                       >
-                        <Check className="w-4 h-4" />
+                        <Check className="w-3.5 h-3.5" />
                       </button>
                     ) : (
                       <>
                         <button
                           onClick={() => move(idx, -1)}
                           disabled={idx === 0}
-                          className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30 cursor-pointer"
-                          title="Move up"
+                          className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
                         >
                           <ArrowUp className="w-3.5 h-3.5" />
                         </button>
                         <button
                           onClick={() => move(idx, 1)}
                           disabled={idx === draft.length - 1}
-                          className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30 cursor-pointer"
-                          title="Move down"
+                          className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
                         >
                           <ArrowDown className="w-3.5 h-3.5" />
                         </button>
                         <button
                           onClick={() => startEdit(g)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:bg-blue-50 hover:text-blue-700 cursor-pointer"
-                          title="Edit"
+                          className="p-1 rounded-lg text-slate-500 hover:bg-blue-50 hover:text-blue-700 cursor-pointer"
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
                         <button
                           onClick={() => remove(g.id)}
                           disabled={draft.length <= 1}
-                          className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30 cursor-pointer"
-                          title={count > 0 ? `Has ${count} active entries` : 'Remove'}
+                          className="p-1 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -259,30 +299,29 @@ export function AgeGroupModal({
             })}
           </div>
 
-          {draft.some((g) => (countsByGroup[g.id] || 0) > 0) &&
-            ageGroups.some(
-              (orig) => !draft.some((d) => d.id === orig.id) && (countsByGroup[orig.id] || 0) > 0
-            ) && (
-              <div className="flex items-start gap-2.5 rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
-                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <span>
-                  A removed age group has existing participants. Their records stay safe in the database and will reappear if you re-add the group.
-                </span>
-              </div>
-            )}
+          {ageGroups.some(
+            (orig) => !draft.some((d) => d.id === orig.id) && (countsByGroup[orig.id] || 0) > 0
+          ) && (
+            <div className="flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-[11px] text-amber-900">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                A removed age group has existing participants. Their records remain safe in Firestore.
+              </span>
+            </div>
+          )}
         </div>
 
-        <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-2.5 shrink-0">
+        <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-2 shrink-0">
           <button
             onClick={onClose}
-            className="rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-4 py-2.5 text-sm font-medium text-slate-700 cursor-pointer"
+            className="rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-medium text-slate-700 cursor-pointer"
           >
             Cancel
           </button>
           <button
             onClick={handleSave}
             disabled={saving || draft.length === 0}
-            className="rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 px-5 py-2.5 text-sm font-semibold text-white shadow-sm cursor-pointer"
+            className="rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
           >
             {saving ? 'Saving…' : 'Save Age Groups'}
           </button>
